@@ -41,6 +41,7 @@ impl TopDrawer {
             clock: None,
             clock_due: now,
             outside: false,
+            press_net: None,
             ssh_recheck: SshRecheck::new(now),
         };
         drawer.read_clock(now);

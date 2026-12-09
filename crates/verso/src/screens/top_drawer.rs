@@ -309,6 +309,9 @@ pub struct TopDrawer {
     clock_due: Instant,
     /// The current touch started below the drawer.
     outside: bool,
+    /// The network state when the current touch went down: a tile acts on
+    /// what the finger saw, even if a switch finished while it was held.
+    press_net: Option<NetState>,
     ssh_recheck: SshRecheck,
 }
 

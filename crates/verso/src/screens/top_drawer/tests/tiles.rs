@@ -205,6 +205,14 @@ fn tiles_ask_for_their_actions_and_pending_tiles_ignore_taps() {
     d.net = net(Some(true), false);
     d.net.ssh.unavailable = Some("not installed");
     assert_eq!(tap_tile(&mut d, Tile::Ssh), None);
+    // A switch finishing under a held press doesn't turn a dashed tile live.
+    d.net = net(Some(false), false);
+    d.net.wifi_pending = Some(true);
+    let p = tile_at(&d, Tile::Wifi);
+    d.on_gesture(&Gesture::Down(p));
+    d.net.wifi_pending = None;
+    assert_eq!(d.on_gesture(&Gesture::Tap(p)), None, "acts on the state at Down");
+    assert_eq!(tap_tile(&mut d, Tile::Wifi), Some(DrawerEvent::Wifi(true)), "the next press is live");
     // Sliding off a tile cancels it.
     let p = tile_at(&d, Tile::Refresh);
     d.on_gesture(&Gesture::Down(p));

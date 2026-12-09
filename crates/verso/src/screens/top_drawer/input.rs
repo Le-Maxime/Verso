@@ -6,6 +6,7 @@ impl TopDrawer {
     pub fn on_gesture(&mut self, g: &Gesture) -> Option<DrawerEvent> {
         if let Gesture::Down(p) = *g {
             self.outside = !self.layout.panel.contains(p);
+            self.press_net = Some(self.net.clone());
         }
         // A slider owns a drag that started on it, wherever it ends (a vertical
         // swipe across it isn't a drag: that closes the drawer). Their touch
@@ -72,7 +73,7 @@ impl TopDrawer {
     }
 
     fn activate(&mut self, tile: Tile) -> Option<DrawerEvent> {
-        let net = &self.net;
+        let net = &self.press_net.take().unwrap_or_else(|| self.net.clone());
         match tile {
             Tile::Wifi if net.wifi_pending.is_some() => None,
             Tile::Wifi => match net.wifi {
