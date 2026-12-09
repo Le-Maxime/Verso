@@ -34,7 +34,7 @@ pub mod write;
 
 pub const MAGIC: &[u8; 8] = b"VERSOVWF";
 /// Bump when the layout or [`fold`] changes; older packs are then refused.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 const HEADER: usize = 80;
 /// The longest word a pack looks up, before folding.
 pub const MAX_WORD_BYTES: usize = 128;
@@ -72,8 +72,18 @@ impl Encoding {
 /// - the diaeresis (U+0308) goes only after `е`, so Ukrainian `ї` keeps it;
 /// - `й`'s breve and every mark on Latin letters stay.
 ///
-/// Shared by the dictionary index and the packs: when it changes, bump the
-/// index `KEY_VERSION` in the app and [`VERSION`] here.
+/// Arabic, Persian and Hebrew text is also blind to its optional marks, so
+/// vocalized text finds unvocalized headwords:
+/// - Arabic harakat (U+064B..=U+065F, U+0670) and tatweel (U+0640) go, except
+///   the madda and hamza marks (U+0653..=U+0655): NFD splits `آ أ إ ؤ ئ` into
+///   a letter and one of them, and those letters stay distinct;
+/// - Hebrew points and cantillation go (U+0591..=U+05BD, U+05BF, U+05C1,
+///   U+05C2, U+05C4, U+05C5, U+05C7), while its punctuation (maqaf U+05BE,
+///   U+05C0, U+05C3, U+05C6) stays;
+/// - Persian `ی` and `ک` become Arabic `ي` and `ك`.
+///
+/// Shared by the dictionary index and the packs: when it changes, bump
+/// `verso_dict::INDEX_FORMAT` and [`VERSION`] here.
 pub fn fold(text: &str) -> String {
     let mut out = String::new();
     fold_into(text, &mut out);
@@ -122,15 +132,28 @@ fn fold_full(text: &str, out: &mut String) {
                 let drop = match c {
                     '\u{301}' | '\u{300}' => cyrillic(base),
                     '\u{308}' => base == 'е',
-                    _ => false,
+                    _ => optional_mark(c),
                 };
                 if !is_combining_mark(c) {
                     base = c;
                 }
                 !drop
             })
+            .map(|c| match c {
+                '\u{6cc}' => '\u{64a}',
+                '\u{6a9}' => '\u{643}',
+                _ => c,
+            })
             .nfc(),
     );
+}
+
+/// An Arabic or Hebrew mark that [`fold`] drops wherever it is.
+fn optional_mark(c: char) -> bool {
+    matches!(
+        c as u32,
+        0x064b..=0x0652 | 0x0656..=0x065f | 0x0670 | 0x0640 | 0x0591..=0x05bd | 0x05bf | 0x05c1 | 0x05c2 | 0x05c4 | 0x05c5 | 0x05c7
+    )
 }
 
 fn cyrillic(c: char) -> bool {

@@ -18,7 +18,7 @@ const HITS: &str = "10";
 const EDITIONS: &[&str] = &[
     "af", "am", "ar", "az", "be", "bg", "bn", "br", "bs", "ca", "cs", "cy", "da", "de", "el", "en", "eo", "es", "et",
     "eu", "fa", "fi", "fo", "fr", "fy", "ga", "gd", "gl", "gu", "he", "hi", "hr", "hu", "hy", "id", "is", "it", "ja",
-    "jv", "ka", "kk", "km", "kn", "ko", "ky", "la", "lb", "lt", "lv", "mk", "ml", "mn", "mr", "ms", "mt", "my", "ne",
+    "jv", "ka", "kk", "km", "kn", "ko", "ky", "la", "lb", "lo", "lt", "lv", "mk", "ml", "mn", "mr", "ms", "mt", "my", "ne",
     "nl", "nn", "no", "oc", "or", "pa", "pl", "pt", "ro", "ru", "si", "sk", "sl", "sn", "sq", "sr", "sv", "sw", "ta",
     "te", "tg", "th", "tk", "tl", "tr", "tt", "uk", "ur", "uz", "vi", "yi", "zh", "zu",
 ];

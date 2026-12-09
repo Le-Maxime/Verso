@@ -38,7 +38,7 @@ const MAX_SLAB_WORD_BYTES: usize = 16 * 1024 * 1024;
 /// layout or `fold` (in verso-wordforms) changes: every cached index then
 /// rebuilds once, and packs built for another format install without their
 /// index, which the device builds.
-pub const INDEX_FORMAT: u32 = 2;
+pub const INDEX_FORMAT: u32 = 3;
 /// A lookup that walks more records than this in one bucket is refused: a
 /// sound index holds a handful, so only crafted collisions get this long.
 const MAX_CHAIN: usize = 20_000;
@@ -788,12 +788,15 @@ mod tests {
     fn a_prebuilt_index_of_another_format_is_ignored_and_rebuilt() {
         let dir = tempfile::tempdir().unwrap();
         let (ifo, info, data_len, prebuilt) = pack(dir.path());
-        let mut bytes = fs::read(&prebuilt).unwrap();
-        let other = format!("verso-prebuilt-index-format-{}", INDEX_FORMAT + 1);
-        bytes[..other.len()].copy_from_slice(other.as_bytes());
-        fs::write(&prebuilt, bytes).unwrap();
         let cache = dir.path().join("cache");
-        assert!(!adopt(&prebuilt, &ifo, &cache).unwrap());
+        let good = fs::read(&prebuilt).unwrap();
+        for format in [INDEX_FORMAT - 1, INDEX_FORMAT + 1] {
+            let mut bytes = good.clone();
+            let other = format!("verso-prebuilt-index-format-{format}");
+            bytes[..other.len()].copy_from_slice(other.as_bytes());
+            fs::write(&prebuilt, bytes).unwrap();
+            assert!(!adopt(&prebuilt, &ifo, &cache).unwrap(), "format {format}");
+        }
         assert!(prebuilt.exists() && !Index::prepared(&ifo, &cache));
         let (mut index, built) = open_counting(&ifo, &cache, &info, data_len);
         assert!(built);
