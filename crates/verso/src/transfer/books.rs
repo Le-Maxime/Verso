@@ -426,7 +426,7 @@ const SCRATCH_SUFFIX: &str = ".tmp";
 /// A file for scratch work in `dir` and the guard that removes it. Kept
 /// until the file is closed: Kindle FUSE storage doesn't tolerate unlinking
 /// an open file. One left by a crash goes in `sweep_scratch`.
-fn scratch_file(dir: &Path) -> io::Result<(std::fs::File, ScratchPath)> {
+pub(super) fn scratch_file(dir: &Path) -> io::Result<(std::fs::File, ScratchPath)> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let n = NEXT.fetch_add(1, Ordering::Relaxed);
     let path = dir.join(format!("{SCRATCH_PREFIX}{}-{n}{SCRATCH_SUFFIX}", std::process::id()));

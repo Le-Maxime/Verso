@@ -17,6 +17,7 @@ use super::dictionaries::Dictionaries;
 use super::files::Files;
 use super::http::{Body, Method, Request, Response};
 use super::progress_sync::ProgressSync;
+use super::screenshots::Screenshots;
 use super::server::Handler;
 use super::translate::Translate;
 use super::upload::{err, read_json};
@@ -47,6 +48,8 @@ pub struct Context {
     pub dictionaries: Option<Dictionaries>,
     /// Files tab handlers; None only in minimal unit tests.
     pub files: Option<Files>,
+    /// Screenshots view handlers; None only in minimal unit tests.
+    pub screenshots: Option<Screenshots>,
     /// Translate tab handlers; None only in minimal unit tests.
     pub translate: Option<Translate>,
     /// Sync tab handlers; None only in minimal unit tests.
@@ -167,6 +170,12 @@ impl Api {
             (Method::Post, "/api/files/mkdir") => self.files().map_or_else(not_found, |f| f.mkdir(body)),
             (Method::Post, "/api/files/rename") => self.files().map_or_else(not_found, |f| f.rename(body)),
             (Method::Post, "/api/files/move") => self.files().map_or_else(not_found, |f| f.move_to(body)),
+            (Method::Get, "/api/screenshots") => self.screenshots().map_or_else(not_found, |s| s.list()),
+            (Method::Get, "/api/screenshots/file") => self.screenshots().map_or_else(not_found, |s| s.file(request)),
+            (Method::Delete, "/api/screenshots/file") => {
+                self.screenshots().map_or_else(not_found, |s| s.delete(request))
+            }
+            (Method::Get, "/api/screenshots.zip") => self.screenshots().map_or_else(not_found, |s| s.zip(&body.stop())),
             (Method::Get, "/api/translate") => self.translate().map_or_else(not_found, |t| t.get()),
             (Method::Put, "/api/translate") => self.translate().map_or_else(not_found, |t| t.update(body)),
             (Method::Get, "/api/sync") => self.progress_sync().map_or_else(not_found, |s| s.get()),
@@ -185,6 +194,10 @@ impl Api {
 
     fn dictionaries(&self) -> Option<&Dictionaries> {
         self.cx.dictionaries.as_ref()
+    }
+
+    fn screenshots(&self) -> Option<&Screenshots> {
+        self.cx.screenshots.as_ref()
     }
 
     fn translate(&self) -> Option<&Translate> {
@@ -265,7 +278,7 @@ fn page() -> Response {
 }
 
 /// The page's Content-Security-Policy: nothing from anywhere but this
-/// server, and only its own inline script and style, allowed by hash.
+/// server (its own images too: the screenshots' thumbnails), and only its own inline script and style, allowed by hash.
 fn page_policy() -> &'static str {
     static POLICY: OnceLock<String> = OnceLock::new();
     POLICY.get_or_init(|| {
@@ -277,7 +290,7 @@ fn page_policy() -> &'static str {
             format!("'sha256-{}'", STANDARD.encode(Sha256::digest(&page.as_bytes()[start..end])))
         };
         format!(
-            "default-src 'none'; script-src {}; style-src {}; img-src data:; connect-src 'self'; \
+            "default-src 'none'; script-src {}; style-src {}; img-src 'self' data:; connect-src 'self'; \
              base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
             hash("script"),
             hash("style")
@@ -300,6 +313,8 @@ mod tests {
         let policy = page_policy();
         assert!(policy.starts_with("default-src 'none'; script-src 'sha256-"), "{policy}");
         assert!(policy.contains("connect-src 'self'") && policy.contains("frame-ancestors 'none'"));
+        // Only the screenshots' thumbnails (`/api/screenshots/file`) load from here.
+        assert!(policy.contains("img-src 'self' data:;"), "{policy}");
         // The footer's links to the website and the source (AGPLv3 §13) are
         // navigation, not requests.
         let source = "href=\"https://github.com/ShaderCompilation/Verso\"";
@@ -335,6 +350,7 @@ mod tests {
                 dictionaries: None,
                 files: None,
                 translate: None,
+                screenshots: None,
                 progress_sync: None,
             },
         ));

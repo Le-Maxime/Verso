@@ -34,7 +34,12 @@ const SYSTEM: [&str; 7] = ["libkh", "mrpackages", "system", ".active_content_san
 
 /// Folders whose contents are user content but which Verso needs in place:
 /// files go in and out, but they can't be renamed, moved or deleted.
-const PINNED: [&[&str]; 3] = [&["verso", "data", "dictionaries"], &["verso", "data", "exports"], &["verso", "sleep"]];
+const PINNED: [&[&str]; 4] = [
+    &["verso", "data", "dictionaries"],
+    &["verso", "data", "exports"],
+    &["verso", "data", "screenshots"],
+    &["verso", "sleep"],
+];
 
 /// KOReader's folders: deleting one (or a library folder) asks twice in the
 /// page, and the server wants `confirm=2`.
@@ -745,7 +750,7 @@ impl Files {
         })
     }
 
-    /// Books · Fonts · Dictionaries · Exports · Sleep pictures · Reports ·
+    /// Books · Fonts · Dictionaries · Exports · Screenshots · Sleep pictures · Reports ·
     /// Everything, where they exist.
     fn shortcuts(&self, canon_root: &Path, library_roots: &[PathBuf]) -> Vec<Value> {
         let mut out = Vec::new();
@@ -760,6 +765,7 @@ impl Files {
             ("Fonts", "fonts".to_owned()),
             ("Dictionaries", self.layout.verso_path("verso/data/dictionaries")),
             ("Exports", self.layout.verso_path("verso/data/exports")),
+            ("Screenshots", self.layout.verso_path("verso/data/screenshots")),
             ("Sleep pictures", self.layout.verso_path("verso/sleep")),
             ("Reports", self.layout.verso_path("verso/reports")),
         ] {

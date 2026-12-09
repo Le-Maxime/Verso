@@ -5,6 +5,7 @@
 use super::*;
 use crate::transfer::api::{Api, Context};
 use crate::transfer::auth::Auth;
+use crate::transfer::screenshots::Screenshots;
 use crate::transfer::server::{Server, Timeouts};
 use std::io::{Read, Write};
 use std::net::TcpStream;
@@ -77,6 +78,7 @@ impl Env {
             "verso/data/covers",
             "verso/data/dictionaries/Ozhegov",
             "verso/data/exports",
+            "verso/data/screenshots",
             "verso/sleep",
             "libkh",
             "system",
@@ -124,6 +126,11 @@ impl Env {
                 dictionaries: None,
                 files: Some(files),
                 translate: None,
+                screenshots: Some(Screenshots::new(
+                    store.clone(),
+                    Space::new(Arc::new(|_| Ok(10 * 1024 * 1024 * 1024))),
+                    activity.clone(),
+                )),
                 progress_sync: None,
             },
         ));
@@ -238,6 +245,7 @@ fn classifies_every_class_ignoring_case() {
         (&["verso", "data", "dictionaries"], Class::User),
         (&["verso", "data", "dictionaries", "Ozhegov", "o.ifo"], Class::User),
         (&["verso", "data", "exports", "Book.md"], Class::User),
+        (&["verso", "data", "screenshots", "2026-12-08 14-03-21.png"], Class::User),
         (&["verso", "sleep", "beach.jpg"], Class::User),
         (&["verso", "data", "settings.json"], Class::LiveData),
         (&["verso", "data", "library.json"], Class::LiveData),
@@ -367,14 +375,14 @@ fn lists_with_permissions_shortcuts_and_hidden_files() {
     assert_eq!(entry("verso")["writable"], false);
     assert_eq!(entry("extensions")["writable"], false, "it holds extensions/verso");
     let labels: Vec<_> = root["shortcuts"].as_array().unwrap().iter().map(|s| s["label"].as_str().unwrap()).collect();
-    assert_eq!(labels, ["Books", "Fonts", "Dictionaries", "Exports", "Sleep pictures", "Everything"]);
+    assert_eq!(labels, ["Books", "Fonts", "Dictionaries", "Exports", "Screenshots", "Sleep pictures", "Everything"]);
     assert_eq!(root["shortcuts"][0]["path"], "documents");
 
     // Caches never show; app files and live data show read-only.
     assert_eq!(env.names("verso", false), ["bin", "data", "sleep", "verso.sh"]);
     assert_eq!(
         env.names("verso/data", false),
-        ["annotations", "books", "dictionaries", "exports", "dictionary-folders.json", "settings.json"]
+        ["annotations", "books", "dictionaries", "exports", "screenshots", "dictionary-folders.json", "settings.json"]
     );
     let (_, data) = env.list("verso/data");
     assert_eq!(data["writable"], false);
@@ -411,6 +419,55 @@ fn lists_with_permissions_shortcuts_and_hidden_files() {
             { "name": "Russian", "path": "documents/Russian" },
         ])
     );
+}
+
+#[test]
+fn screenshots_are_user_content_with_a_shortcut_that_shows_once_the_folder_exists() {
+    let env = Env::new();
+    let shortcut = || {
+        let (_, root) = env.list("");
+        root["shortcuts"].as_array().unwrap().iter().find(|s| s["label"] == "Screenshots").cloned()
+    };
+    fs::remove_dir(env.root.join("verso/data/screenshots")).unwrap();
+    assert_eq!(shortcut(), None, "no screenshots taken yet");
+    fs::create_dir(env.root.join("verso/data/screenshots")).unwrap();
+    assert_eq!(shortcut().unwrap()["path"], "verso/data/screenshots");
+
+    // The folder stays; what's in it is the user's, and deleting a file
+    // there is reported like any delete.
+    let shot = "verso/data/screenshots/2026-12-08 14-03-21 (2).png";
+    let keep = "verso/data/screenshots/2026-12-08 14-03-22.png";
+    assert_eq!(env.put(shot, false, b"png").0, 201);
+    assert_eq!(env.put(keep, false, b"png").0, 201);
+    assert_eq!(env.list("verso/data/screenshots").1["writable"], true);
+    assert_eq!(env.delete(shot, false).0, 200);
+    assert!(!env.root.join(shot).exists() && env.root.join(keep).exists(), "only that file");
+    assert_eq!(
+        env.activity.events.lock().unwrap().last(),
+        Some(&Activity::Deleted { name: "2026-12-08 14-03-21 (2).png".into() })
+    );
+    assert_eq!(env.delete("verso/data/screenshots", true).0, 403);
+}
+
+#[test]
+fn the_screenshots_shortcut_is_the_folder_the_screenshots_api_uses() {
+    // The page lists, views and deletes through /api/screenshots, which reads
+    // `Store::screenshot_dir()`; the Files tab shows `verso/data/screenshots`
+    // under its root. They are one folder, or each shows the other's nothing.
+    let env = Env::new();
+    let shortcut = env.list("").1["shortcuts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["label"] == "Screenshots")
+        .map(|s| s["path"].as_str().unwrap().to_owned())
+        .unwrap();
+    assert_eq!(env.store.screenshot_dir(), env.root.join(&shortcut));
+    let shot = format!("{shortcut}/2026-12-08 14-03-21.png");
+    assert_eq!(env.put(&shot, false, b"png").0, 201);
+    let (status, _, body) = env.req("GET", "/api/screenshots", b"");
+    let list: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!((status, &list["screenshots"][0]["name"]), (200, &json!("2026-12-08 14-03-21.png")));
 }
 
 #[test]
@@ -746,6 +803,7 @@ fn verso_extensions_and_pinned_folders_cant_be_renamed_moved_or_deleted() {
         "verso/data",
         "verso/data/dictionaries",
         "verso/data/exports",
+        "verso/data/screenshots",
         "verso/sleep",
     ] {
         assert_eq!(env.post("rename", json!({ "path": path, "name": "renamed" })).0, 403, "rename {path}");

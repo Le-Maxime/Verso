@@ -105,6 +105,7 @@ impl Env {
                 dictionaries: None,
                 files: None,
                 translate: None,
+                screenshots: None,
                 progress_sync: None,
             },
         ));

@@ -684,6 +684,30 @@ impl Response {
         }
     }
 
+    /// Streams `file` (`len` bytes) to be shown in the page as a PNG: the one
+    /// exception to "everything is an attachment" (`download_headers`). What
+    /// makes it safe is the response, not the file: a fixed `image/png` with
+    /// `nosniff` and `sandbox` can't run whatever the bytes hold, and
+    /// `same-origin` keeps another site's page (or another port on this
+    /// host, which the `SameSite` cookie doesn't tell apart) from embedding it.
+    /// Cached for an hour, where every other answer is `no-store`: a name is
+    /// a timestamp, but the folder is web-writable and a name freed by a
+    /// delete can be taken again, so a cached copy can be stale. (The page
+    /// will add `&v=<modified>-<size>` to each URL to make it immutable.)
+    pub fn inline_png(file: std::fs::File, len: u64) -> Self {
+        Self {
+            status: 200,
+            headers: vec![
+                ("Content-Type", "image/png".into()),
+                ("X-Content-Type-Options", "nosniff".into()),
+                ("Content-Security-Policy", "sandbox; frame-ancestors 'none'".into()),
+                ("Cross-Origin-Resource-Policy", "same-origin".into()),
+                ("Cache-Control", "private, max-age=3600".into()),
+            ],
+            body: ResponseBody::File { file, len, _scratch: None },
+        }
+    }
+
     /// Sends in-memory `bytes` as a safe attachment download.
     pub fn download(bytes: impl Into<Vec<u8>>, download_name: &str) -> Self {
         Self { status: 200, headers: download_headers(download_name), body: ResponseBody::Bytes(bytes.into()) }
@@ -728,7 +752,8 @@ pub fn reason(status: u16) -> &'static str {
 }
 
 /// The headers every download carries (books, highlights, files): saved,
-/// never shown under the page's origin, whatever the file holds.
+/// never shown under the page's origin, whatever the file holds. (Only
+/// `Response::inline_png` is shown, for the screenshots.)
 pub fn download_headers(name: &str) -> Vec<(&'static str, String)> {
     let ascii: String = name
         .chars()

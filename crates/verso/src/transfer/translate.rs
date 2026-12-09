@@ -168,6 +168,7 @@ pub(super) mod tests {
                     dictionaries: None,
                     files: None,
                     translate: Some(translate),
+                    screenshots: None,
                     progress_sync: Some(progress_sync),
                 },
             ));

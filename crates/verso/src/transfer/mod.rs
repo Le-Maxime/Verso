@@ -18,6 +18,7 @@ mod dictionaries;
 mod files;
 pub(crate) mod http;
 mod progress_sync;
+mod screenshots;
 mod server;
 mod translate;
 mod upload;
@@ -39,6 +40,7 @@ use books::Books;
 use dictionaries::Dictionaries;
 use files::Files;
 use progress_sync::ProgressSync;
+use screenshots::Screenshots;
 use server::{Server, Timeouts};
 use translate::Translate;
 use upload::{ActivitySink, Space};
@@ -383,6 +385,7 @@ impl Session {
         let books = Books::new(self.store.clone(), self.library.clone(), space.clone(), activity.clone());
         let dictionaries =
             Dictionaries::new(self.store.clone(), space.clone(), activity.clone(), self.dictionaries_changed.clone());
+        let screenshots = Screenshots::new(self.store.clone(), space.clone(), activity.clone());
         let files = Files::new(
             self.device.files_root.clone(),
             self.store.clone(),
@@ -402,6 +405,7 @@ impl Session {
             books: Some(books),
             dictionaries: Some(dictionaries),
             files: Some(files),
+            screenshots: Some(screenshots),
             translate: Some(translate),
             progress_sync: Some(progress_sync),
         }

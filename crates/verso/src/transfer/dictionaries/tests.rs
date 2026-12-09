@@ -79,6 +79,7 @@ impl Env {
                 dictionaries: Some(dictionaries),
                 files: None,
                 translate: None,
+                screenshots: None,
                 progress_sync: None,
             },
         ));
