@@ -1196,8 +1196,9 @@ fn copy_charged(
     }
 }
 
+/// True also when the folder can't be listed, so a shared `res/` stays.
 fn folder_has_other_dictionary(dir: &Path) -> bool {
-    let Ok(entries) = fs::read_dir(dir) else { return false };
+    let Ok(entries) = fs::read_dir(dir) else { return true };
     let mut seen = HashSet::new();
     for entry in entries.flatten() {
         let path = entry.path();

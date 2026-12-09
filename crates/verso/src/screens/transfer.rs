@@ -60,6 +60,8 @@ pub struct TransferScreen {
     restarting: bool,
     /// The Restart sheet was shown since Done was tapped.
     restart_offered: bool,
+    /// The name this session advertises, from `Settings::hostname`.
+    asked_hostname: String,
     /// The QR code and the link it holds.
     qr: Option<(String, qrcode::QrCode)>,
 }
@@ -218,7 +220,7 @@ impl TransferScreen {
             store.clone(),
             library.clone(),
             waker,
-            settings.hostname,
+            settings.hostname.clone(),
             settings.developer,
         );
         let snapshot = session.snapshot();
@@ -243,6 +245,7 @@ impl TransferScreen {
             closing: false,
             restarting: false,
             restart_offered: false,
+            asked_hostname: settings.hostname,
             qr: None,
         };
         this.sync();
@@ -324,6 +327,12 @@ impl TransferScreen {
     fn remember_hostname(&self) {
         if self.store.live_data_edited() {
             return; // It would save over a hand-edited settings.json.
+        }
+        // Only over the name this session asked for: asked while
+        // settings.json couldn't be read, that was the default, and the
+        // saved name is someone's own.
+        if self.store.settings().hostname != self.asked_hostname {
+            return;
         }
         self.store.remember_hostname(self.snapshot.hostname.as_deref());
     }
@@ -910,6 +919,22 @@ mod tests {
         assert!(cx.toast.is_some(), "Later warns");
         store.save_settings(&store.settings()).unwrap();
         assert!(dir.path().join("data/settings.json").exists());
+    }
+
+    #[test]
+    fn a_won_name_is_kept_only_over_the_name_asked_for() {
+        let (_dir, store, mut screen) = idle_screen(false, true);
+        assert_eq!(screen.asked_hostname, "verso");
+        screen.snapshot.hostname = Some("verso-2".into());
+        // settings.json was unreadable when the screen opened, so it asked
+        // for the default; the saved name is the reader's own.
+        store.update_settings(|s| s.hostname = "reader".into()).unwrap();
+        screen.remember_hostname();
+        assert_eq!(store.settings().hostname, "reader");
+        // A conflict rename of the name asked for is kept.
+        store.update_settings(|s| s.hostname = "verso".into()).unwrap();
+        screen.remember_hostname();
+        assert_eq!(store.settings().hostname, "verso-2");
     }
 
     #[test]
