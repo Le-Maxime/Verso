@@ -116,7 +116,11 @@ cmd_publish_local() {
         scripts/sign-release.sh "$version"
     else
         cargo build --release --locked --quiet -p verso-update --bin verso-release
-        for d in "${dirs[@]}"; do target/release/verso-release verify --release "$d"; done
+        for d in "${dirs[@]}"; do
+            local platform=()
+            [ "$d" = "$out/kobo" ] && platform=(--kobo)
+            target/release/verso-release verify --release "$d" "${platform[@]}"
+        done
     fi
     local assets; assets="$(mktemp -d)"
     scripts/release-assets.sh flat "$out" "$assets"

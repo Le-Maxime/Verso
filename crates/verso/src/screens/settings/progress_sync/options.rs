@@ -74,9 +74,13 @@ impl Page for SyncOptionsPage {
         let open_row = Row::switch("check_on_open", "Check when a book opens", sync.check_on_open)
             .enabled(check_auto)
             .keywords(&["sync", "check", "open", "book"]);
-        let mut wake_row = Row::switch("check_on_wake", "Check when the Kindle wakes", sync.check_on_wake)
-            .enabled(check_auto)
-            .keywords(&["sync", "check", "wake", "sleep"]);
+        let mut wake_row = Row::switch(
+            "check_on_wake",
+            &format!("Check when the {} wakes", crate::platform::device_name()),
+            sync.check_on_wake,
+        )
+        .enabled(check_auto)
+        .keywords(&["sync", "check", "wake", "sleep"]);
         if !check_auto {
             wake_row = wake_row.note(CHECK_MANUAL_NOTE);
         } else if !sync.check_on_open && !sync.check_on_wake {

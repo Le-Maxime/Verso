@@ -40,7 +40,10 @@ impl ProgressSync {
         if self.store.live_data_edited() {
             return Response::json(
                 409,
-                &json!({ "error": "Restart Verso to apply your edits first: tap Done on the Kindle.", "restart": true }),
+                &json!({
+                    "error": format!("Restart Verso to apply your edits first: tap Done on the {}.", crate::platform::device_name()),
+                    "restart": true,
+                }),
             );
         }
         #[derive(serde::Deserialize)]
