@@ -123,6 +123,20 @@ pub struct Creator {
 pub const MAX_SUBJECTS: usize = 16;
 pub const MAX_SUBJECT_CHARS: usize = 80;
 
+/// Collapses runs of whitespace into single spaces and trims the ends. Built
+/// straight into the output: a list of the words would be several times the
+/// size of a long field of short words.
+pub(crate) fn squash(s: &str) -> String {
+    let mut out = String::new();
+    for word in s.split_whitespace() {
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(word);
+    }
+    out
+}
+
 /// Adds a subject with its whitespace collapsed, cut to
 /// [`MAX_SUBJECT_CHARS`]; empty ones, repeats and any past [`MAX_SUBJECTS`]
 /// are left out.

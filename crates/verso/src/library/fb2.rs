@@ -15,7 +15,7 @@
 //! The cover is a `<binary>`, usually at the end of the file after the
 //! bodies: `Metadata::cover` keeps its id only when that binary exists, and
 //! [`cover`] streams to it again to decode it.
-use super::{Creator, Metadata, genres};
+use super::{Creator, Metadata, genres, squash};
 use anyhow::{Context, Result, bail, ensure};
 use base64::Engine;
 use quick_xml::events::{BytesStart, Event};
@@ -23,7 +23,7 @@ use quick_xml::{Reader, XmlVersion};
 use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
 
-/// The most uncompressed XML read from a zipped FB2.
+/// The most XML read from an FB2, zipped or not.
 pub const XML_LIMIT: u64 = 64 * 1024 * 1024;
 /// Deeper nesting than any real book has; a guard against hostile files.
 const DEPTH_LIMIT: usize = 256;
@@ -36,7 +36,7 @@ fn with_xml<T>(path: &Path, read: impl FnOnce(&mut dyn BufRead) -> Result<T>) ->
     // Told by content, not by name: an upload's `.part` file has neither.
     let mut file = BufReader::with_capacity(BUFFER, std::fs::File::open(path)?);
     if !file.fill_buf()?.starts_with(b"PK\x03\x04") {
-        return read(&mut file);
+        return read(&mut file.take(XML_LIMIT));
     }
     let mut zip = zip::ZipArchive::new(file).context("not a zipped FB2 book")?;
     ensure!(zip.len() <= 10_000, "too many entries in the zipped FB2");
@@ -282,7 +282,13 @@ impl Walk {
                 self.space = space;
             }
             if self.sample.len() < self.sample_limit {
-                self.sample.push_str(text);
+                // Cut to the limit: one text event can be the whole body. A
+                // cut ends the sample there, even a few bytes short of it.
+                let cut = text.floor_char_boundary(self.sample_limit - self.sample.len());
+                self.sample.push_str(&text[..cut]);
+                if cut < text.len() {
+                    self.sample_limit = self.sample.len();
+                }
             }
         }
     }
@@ -316,11 +322,6 @@ struct Found {
 
 fn local(name: &[u8]) -> &str {
     std::str::from_utf8(name.rsplit(|&b| b == b':').next().unwrap_or_default()).unwrap_or_default()
-}
-
-/// Collapses runs of whitespace into single spaces and trims the ends.
-fn squash(s: &str) -> String {
-    s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// A cover's base64 up to the next tag, without whitespace, read straight
@@ -435,9 +436,7 @@ fn walk(xml: &mut dyn BufRead, pass: Pass) -> Result<Found> {
         {
             bail!("cover image exceeds {limit} bytes");
         }
-        if let Pass::Sample(limit) = pass
-            && walk.sample.len() >= limit
-        {
+        if matches!(pass, Pass::Sample(_)) && walk.sample.len() >= walk.sample_limit {
             break;
         }
     }

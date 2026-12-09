@@ -5,15 +5,17 @@
 //! `TextCounter`: text characters, because file sizes mostly measure images,
 //! fonts and markup, and page counts need the book opened. It is most of a
 //! metadata read's time, on the library worker only.
-use super::Metadata;
+use super::{Metadata, squash};
 use anyhow::{Context, Result, ensure};
 use quick_xml::{Reader, events::Event};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::{Read, Seek};
 use std::path::Path;
 use zip::ZipArchive;
 
 pub const XML_LIMIT: u64 = 2 * 1024 * 1024;
+/// The most elements one package or cover XML may have.
+const XML_NODES: usize = 20_000;
 pub const IMAGE_LIMIT: u64 = 12 * 1024 * 1024;
 
 pub fn entry<R: Read + Seek>(zip: &mut ZipArchive<R>, name: &str, limit: u64) -> Result<Vec<u8>> {
@@ -65,7 +67,7 @@ fn xml(bytes: &[u8]) -> Result<Node> {
         match event {
             Event::Start(e) | Event::Empty(e) => {
                 count += 1;
-                ensure!(count <= 20_000 && stack.len() <= 64, "EPUB XML is too complex");
+                ensure!(count <= XML_NODES && stack.len() <= 64, "EPUB XML is too complex");
                 let mut node = Node { name: local(e.name().as_ref()), ..Node::default() };
                 for attr in e.attributes() {
                     let attr = attr?;
@@ -86,15 +88,17 @@ fn xml(bytes: &[u8]) -> Result<Node> {
             }
             Event::End(_) => {
                 ensure!(stack.len() > 1, "unexpected XML end");
-                let node = stack.pop().unwrap();
+                let mut node = stack.pop().unwrap();
                 // Text fields keep the text of elements inside them; a
                 // description written as XHTML keeps its paragraph breaks.
+                // Moved, not copied: deep nesting would otherwise hold the
+                // same text once per ancestor.
                 if stack[1..].iter().any(|n| matches!(n.name.as_str(), "title" | "creator" | "language" | "identifier"))
                 {
-                    stack.last_mut().unwrap().text.push_str(&node.text);
+                    stack.last_mut().unwrap().text.push_str(&std::mem::take(&mut node.text));
                 } else if stack[1..].iter().any(|n| n.name == "description") {
                     let parent = stack.last_mut().unwrap();
-                    parent.text.push_str(&node.text);
+                    parent.text.push_str(&std::mem::take(&mut node.text));
                     match node.name.as_str() {
                         "p" | "div" | "blockquote" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "li" => {
                             parent.text.push_str("\n\n")
@@ -165,9 +169,6 @@ fn text(node: Option<&Node>) -> String {
     node.map(|n| squash(&n.text)).unwrap_or_default()
 }
 /// Collapses runs of whitespace into single spaces and trims the ends.
-fn squash(s: &str) -> String {
-    s.split_whitespace().collect::<Vec<_>>().join(" ")
-}
 fn cover_page<R: Read + Seek>(zip: &mut ZipArchive<R>, path: &str) -> Option<String> {
     let page = xml(&entry(zip, path, XML_LIMIT).ok()?).ok()?;
     fn image(node: &Node) -> Option<&str> {
@@ -612,9 +613,48 @@ pub fn read(path: &Path) -> Result<Metadata> {
     Ok(result)
 }
 
+/// How much markup an SVG cover may stand for once usvg copies in what each
+/// `<use>` points to (64 per element plus its text and attributes): no more
+/// than the parse limits allow without one. Nested uses multiply, so a 1 KB
+/// file could otherwise build a tree of hundreds of megabytes.
+const SVG_EXPANDED_LIMIT: u64 = XML_LIMIT + 64 * XML_NODES as u64;
+/// Longer `<use>` chains than any real cover has; this also ends cycles.
+const SVG_USE_DEPTH: usize = 8;
+
 /// Self-contained vector covers only. Resource references and filters fall back
 /// rather than reading external files or allocating large intermediate surfaces.
 pub fn validate_svg(bytes: &[u8]) -> Result<()> {
+    fn index<'a>(node: &'a Node, ids: &mut HashMap<&'a str, Vec<&'a Node>>) {
+        if let Some(id) = node.attrs.get("id") {
+            ids.entry(id.as_str()).or_default().push(node);
+        }
+        for child in &node.children {
+            index(child, ids);
+        }
+    }
+    /// Adds the markup `node` stands for, `<use>` targets copied in, to
+    /// `total`; `None` once it passes the limit. A repeated id counts every
+    /// element that has it.
+    fn expand(node: &Node, ids: &HashMap<&str, Vec<&Node>>, depth: usize, total: &mut u64) -> Option<()> {
+        *total += 64 + node.text.len() as u64 + node.attrs.iter().map(|(k, v)| (k.len() + v.len()) as u64).sum::<u64>();
+        if *total > SVG_EXPANDED_LIMIT {
+            return None;
+        }
+        for child in &node.children {
+            expand(child, ids, depth, total)?;
+        }
+        if node.name == "use"
+            && let Some(targets) = node.attrs.get("href").and_then(|h| ids.get(h.trim_start_matches('#')))
+        {
+            if depth == SVG_USE_DEPTH {
+                return None;
+            }
+            for target in targets {
+                expand(target, ids, depth + 1, total)?;
+            }
+        }
+        Some(())
+    }
     fn validate(node: &Node) -> Result<()> {
         ensure!(
             !matches!(node.name.as_str(), "image" | "filter" | "foreignObject" | "text"),
@@ -630,7 +670,12 @@ pub fn validate_svg(bytes: &[u8]) -> Result<()> {
         }
         Ok(())
     }
-    validate(&xml(bytes)?)
+    let root = xml(bytes)?;
+    validate(&root)?;
+    let mut ids = HashMap::new();
+    index(&root, &mut ids);
+    ensure!(expand(&root, &ids, 0, &mut 0).is_some(), "SVG cover expands too far");
+    Ok(())
 }
 
 #[cfg(test)]
@@ -894,6 +939,27 @@ pub(crate) mod tests {
         assert!(xml(b"<!DOCTYPE package [<!ENTITY x 'boom'>]><package/>").is_err());
         assert!(xml(b"<!DOCTYPE html PUBLIC 'example' 'https://example.invalid/test.dtd'><html/>").is_ok());
         assert!(xml("<a>".repeat(70).as_bytes()).is_err());
+        // A text field holds its nested text once, not once per element.
+        let title = xml(b"<title><span><b>Deep</b> title</span></title>")?;
+        assert_eq!((title.text.as_str(), title.children[0].text.as_str()), ("Deep title", ""));
+        // A symbol reused many times passes; nested `<use>` multiplies and is
+        // refused before usvg builds the copies.
+        let svg =
+            |body: &str| format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10">{body}</svg>"#);
+        let reuse = svg(&format!(
+            r##"<defs><rect id="r" width="1" height="1"/></defs>{}"##,
+            r##"<use href="#r"/>"##.repeat(200)
+        ));
+        assert!(validate_svg(reuse.as_bytes()).is_ok());
+        let mut bomb = String::from(r#"<defs><rect id="l0" width="1" height="1"/>"#);
+        for level in 1..6 {
+            let uses = format!(r##"<use xlink:href="#l{}"/>"##, level - 1).repeat(40);
+            bomb += &format!(r#"<g id="l{level}">{uses}</g>"#);
+        }
+        bomb += r##"</defs><use href="#l5"/>"##;
+        assert!(validate_svg(svg(&bomb).as_bytes()).is_err());
+        let cycle = svg(r##"<g id="a"><use href="#b"/></g><g id="b"><use href="#a"/></g>"##);
+        assert!(validate_svg(cycle.as_bytes()).is_err());
         let mut data = std::io::Cursor::new(Vec::new());
         {
             let mut zip = zip::ZipWriter::new(&mut data);

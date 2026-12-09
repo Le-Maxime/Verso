@@ -32,7 +32,7 @@ use super::collections::Collections;
 use super::genres;
 use super::search::fold;
 use super::sort::{Natural, Position, parse_number};
-use super::{Book, LibraryIndex};
+use super::{Book, LibraryIndex, squash};
 
 /// calibre's placeholder for a missing author or sort name.
 const CALIBRE_UNKNOWN: &str = "unknown";
@@ -456,10 +456,6 @@ fn surname_first(name: &str) -> String {
         Some((first, last)) => format!("{last} {first}"),
         None => name.to_owned(),
     }
-}
-
-fn squash(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// Explicit opt-in diagnostic (`VERSO_GROUPS_BENCH=1`): builds the groups of a

@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail, ensure};
 use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, LinkType, Options, Parser, Tag, TagEnd};
 
-use crate::library::Metadata;
+use crate::library::{Metadata, squash};
 
 /// Maximum Markdown file size Verso will open or index (16 MiB).
 pub const MAX_BYTES: usize = 16 * 1024 * 1024;
@@ -470,10 +470,6 @@ fn first_h1_text(body: &str) -> Option<String> {
         }
     }
     None
-}
-
-fn squash(s: &str) -> String {
-    s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 fn floor_char_boundary_slice(s: &str, max_bytes: usize) -> &str {
