@@ -537,7 +537,7 @@ fn receive_book(
     part.write_all(&buf[..first_len]).map_err(|e| write_error("Couldn't write the book", e))?;
     reserved.wrote(first_len as u64);
     receive(body, &mut part, buf, "the book", reserved, |chunk| hasher.update(chunk))?;
-    part.sync_and_close().map_err(|e| write_error("Couldn't finish writing the book", e))?;
+    part.sync().map_err(|e| write_error("Couldn't finish writing the book", e))?;
 
     let metadata = match format {
         BookFormat::Epub => epub::read_metadata(part.path()).map_err(|e| err(400, &format!("Not a valid EPUB: {e:#}"))),

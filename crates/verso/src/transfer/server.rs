@@ -443,34 +443,43 @@ impl PartFile {
         &self.path
     }
 
-    /// Flushes and closes the write handle while keeping the part file
-    /// guarded for cleanup until renamed.
-    pub fn sync_and_close(&mut self) -> io::Result<()> {
-        if let Some(mut file) = self.file.take() {
+    /// Flushes the data to storage. The handle stays open for the sync after
+    /// the rename, and the part file stays guarded for cleanup until then.
+    pub fn sync(&mut self) -> io::Result<()> {
+        if let Some(file) = self.file.as_mut() {
             file.flush()?;
             file.sync_all()?;
         }
         Ok(())
     }
 
-    /// Flushes the file to storage and renames it to `to`.
-    pub fn finish(mut self, to: &Path) -> io::Result<()> {
-        self.sync_and_close()?;
-        std::fs::rename(&self.path, to)?;
+    /// Syncs the renamed file through the handle kept open across the rename.
+    /// On Linux VFAT (Kobo's /mnt/onboard), rename only marks the inode dirty,
+    /// so without this a power cut soon after can leave a 0-byte book (see
+    /// `store::atomic_bytes`).
+    fn renamed(&mut self) -> io::Result<()> {
         self.path = PathBuf::new();
         self.retire();
-        Ok(())
+        match self.file.take() {
+            Some(file) => file.sync_all(),
+            None => Ok(()),
+        }
+    }
+
+    /// Flushes the file to storage and renames it to `to`.
+    pub fn finish(mut self, to: &Path) -> io::Result<()> {
+        self.sync()?;
+        std::fs::rename(&self.path, to)?;
+        self.renamed()
     }
 
     /// Renames to `to` without overwriting an existing file. On error, keeps
     /// the part file path so a caller can retry on `AlreadyExists` or let Drop
     /// delete it.
     pub fn try_finish_noreplace(&mut self, to: &Path) -> io::Result<()> {
-        self.sync_and_close()?;
+        self.sync()?;
         rename_noreplace(&self.path, to)?;
-        self.path = PathBuf::new();
-        self.retire();
-        Ok(())
+        self.renamed()
     }
 }
 
