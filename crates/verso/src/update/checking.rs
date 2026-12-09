@@ -158,7 +158,17 @@ impl Updates {
     pub(super) fn run(&self, retry_until: Option<Instant>, daily: bool) -> bool {
         let now = (self.device.clock)();
         let reach = {
-            let mut inner = self.lock();
+            let mut inner = self.lock_read();
+            // Checking from the default state would offer skipped versions
+            // and drop the replay guard; an automatic check isn't due anyway
+            // (`auto_due` reads an unknown install as a development one).
+            if inner.unread() {
+                inner.problem = inner.manual.then_some(CheckError::Unread);
+                (inner.running, inner.manual, inner.checking) = (false, false, false);
+                self.bump();
+                log::info!("update check: skipped, its files couldn't be read");
+                return false;
+            }
             if !inner.manual && !inner.auto_due(now) {
                 inner.running = false;
                 self.bump();

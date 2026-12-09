@@ -88,6 +88,8 @@ pub enum SyncError {
     Off,
     /// *Sync now* or *Test connection* without a complete server login.
     NoLogin,
+    /// `sync-state.json` couldn't be read.
+    Storage,
 }
 impl std::fmt::Display for SyncError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -100,6 +102,7 @@ impl std::fmt::Display for SyncError {
             Self::Unreadable => f.write_str("The server's answer couldn't be read"),
             Self::Off => f.write_str("Progress sync is off"),
             Self::NoLogin => f.write_str("Server login isn't set"),
+            Self::Storage => f.write_str("Couldn't read the saved sync state"),
         }
     }
 }

@@ -268,10 +268,11 @@ impl Service {
         let (tx, rx) = mpsc::channel();
         let thread_shared = shared.clone();
         let spawned = std::thread::Builder::new().name("verso-sync".into()).spawn(move || {
-            let state = State::load(&path);
+            let state = load_state(&path);
             Worker {
                 path,
-                state,
+                loaded: state.is_some(),
+                state: state.unwrap_or_default(),
                 hooks,
                 server: None,
                 deadline: None,
@@ -471,6 +472,11 @@ impl Backoff {
     }
 }
 
+/// `sync-state.json`, or None (logged) when it can't be read.
+fn load_state(path: &Path) -> Option<State> {
+    State::load(path).map_err(|e| log::warn!("sync: {e:#}; reading it again before the next job")).ok()
+}
+
 /// An error for the log: a network error's text can name the server.
 fn loggable(e: &SyncError) -> String {
     match e {
@@ -547,6 +553,9 @@ enum SendOutcome {
 struct Worker {
     path: PathBuf,
     state: State,
+    /// `state` came from `sync-state.json`. Until it does (the file
+    /// couldn't be read), jobs wait and nothing is saved.
+    loaded: bool,
     hooks: Hooks,
     /// Built for this login and request timeout.
     server: Option<(Login, Option<Duration>, Box<dyn Server>)>,
@@ -599,6 +608,14 @@ impl Worker {
         if !config.has_login() {
             if let Job::SyncNow { id, .. } | Job::Check { id } = job {
                 self.reply(Reply::Answered { id, result: Err(SyncError::NoLogin) });
+            }
+            return;
+        }
+        if !self.loaded() {
+            // Positions stay in `books/<id>.json`: the next open or close
+            // queues them again.
+            if let Job::SyncNow { id, .. } | Job::Check { id } = job {
+                self.reply(Reply::Answered { id, result: Err(SyncError::Storage) });
             }
             return;
         }
@@ -699,6 +716,17 @@ impl Worker {
                 self.reply(Reply::Answered { id, result });
             }
         }
+    }
+
+    /// Whether `state` is the saved one, reading the file again if it
+    /// couldn't be read before.
+    fn loaded(&mut self) -> bool {
+        if !self.loaded
+            && let Some(state) = load_state(&self.path)
+        {
+            (self.state, self.loaded) = (state, true);
+        }
+        self.loaded
     }
 
     /// Checking is Automatic, and no 401 for this login.
@@ -1006,6 +1034,9 @@ impl Worker {
     }
 
     fn save(&self) {
+        if !self.loaded {
+            return;
+        }
         if let Err(e) = self.state.save(&self.path) {
             log::warn!("sync: saving {}: {e:#}", super::state::FILE);
         }

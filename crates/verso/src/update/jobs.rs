@@ -94,6 +94,7 @@ impl Updates {
         battery: Option<Battery>,
         report: &mut dyn FnMut(Step) -> bool,
     ) -> Result<Staged, DownloadError> {
+        self.ensure_read()?;
         let _awake = self.prepare(battery, report)?;
         // The release again: the person agreed to `version`, and the
         // download needs the archives' hashes from a verified manifest.
@@ -118,6 +119,7 @@ impl Updates {
         battery: Option<Battery>,
         report: &mut dyn FnMut(Step) -> bool,
     ) -> Result<Staged, DownloadError> {
+        self.ensure_read()?;
         let _awake = self.prepare(battery, report)?;
         let manifest = self.fetch_for_download()?;
         let (outcome, installed) = self.record_release(&manifest);
@@ -137,6 +139,7 @@ impl Updates {
     /// must be one the last verified manifest offers, so a required
     /// component is never removed.
     fn stage_removal(&self, id: &str, report: &mut dyn FnMut(Step) -> bool) -> Result<Staged, DownloadError> {
+        self.ensure_read()?;
         let (installed, offered) = {
             let inner = self.lock();
             (inner.installed.clone().flatten(), inner.state.modules.iter().any(|m| m.id == id))
@@ -150,6 +153,12 @@ impl Updates {
         }
         download::stage_plan(&self.paths.root, &record)?;
         Ok(record)
+    }
+
+    /// Refuses to stage while `installed.json` or `state.json` can't be
+    /// read: a plan from "nothing installed" would drop the modules' records.
+    fn ensure_read(&self) -> Result<(), DownloadError> {
+        if self.lock_read().unread() { Err(DownloadError::Check(CheckError::Unread)) } else { Ok(()) }
     }
 
     /// The battery and Wi-Fi checks before a download; keeps the device

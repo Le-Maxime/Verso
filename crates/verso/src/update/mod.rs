@@ -203,6 +203,8 @@ pub enum CheckError {
     /// The manifest or its signature was refused.
     Release(verso_update::Error),
     Refused(Refusal),
+    /// `installed.json` or `state.json` couldn't be read.
+    Unread,
 }
 
 impl CheckError {
@@ -237,6 +239,7 @@ impl CheckError {
             CheckError::Refused(Refusal::Stale { .. }) => {
                 "The server offered an older release than before, so it was ignored."
             }
+            CheckError::Unread => "Couldn’t read Verso’s update records. Try again in a minute.",
         };
         text.to_owned()
     }
@@ -306,6 +309,8 @@ struct Inner {
     /// None until `installed.json` and `state.json` were read.
     installed: Option<Option<Installed>>,
     state: State,
+    /// When reading them last failed (`Updates::lock`).
+    read_failed: Option<Instant>,
     /// A worker thread exists (a check or a download).
     running: bool,
     /// The worker is a download.
@@ -322,6 +327,12 @@ struct Inner {
 }
 
 impl Inner {
+    /// The files couldn't be read: `state` is the default and
+    /// `installed` unknown, so nothing may be saved or staged from them.
+    fn unread(&self) -> bool {
+        self.installed.is_none()
+    }
+
     /// Whether an automatic check should run. Never on development installs.
     fn auto_due(&self, now: u64) -> bool {
         let dev = self.installed.as_ref().and_then(Option::as_ref).is_none_or(|i| i.dev);
@@ -407,6 +418,7 @@ impl Updates {
         let inner = Inner {
             installed: None,
             state: State::default(),
+            read_failed: None,
             running: false,
             downloading: false,
             download: None,

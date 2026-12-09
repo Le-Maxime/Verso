@@ -864,6 +864,31 @@ fn whats_new_shows_once_after_an_update() {
     assert_eq!(std::fs::read_to_string(&seen).unwrap(), "0.1.0-beta.10\n");
 }
 
+/// A file that can't be read (not a missing one) is read again; until then
+/// no check, download or What's-new works from the defaults, and
+/// `state.json` isn't saved over.
+#[test]
+fn unreadable_update_files_are_read_again_and_never_saved_over() {
+    let b = bench(serve_release());
+    b.install("0.2.0", false, &[("app", "old"), ("fonts", "old")]);
+    let root = b.root.path();
+    let (installed, state) = (root.join(INSTALLED_PATH), root.join(check::STATE_PATH));
+    std::fs::create_dir_all(state.parent().unwrap()).unwrap();
+    std::fs::write(&state, br#"{"skipped":["0.3.0"]}"#).unwrap();
+    std::fs::rename(&installed, root.join("installed")).unwrap();
+    std::fs::create_dir(&installed).unwrap();
+    assert!(!b.check(true));
+    assert_eq!(b.updates.status().problem, Some(CheckError::Unread));
+    assert_eq!(b.download("0.3.0", CHARGED), DownloadState::Failed(DownloadError::Check(CheckError::Unread)));
+    assert!(b.updates.whats_new().is_none());
+    assert!(!root.join(whats_new::SEEN_PATH).exists(), "this version isn't remembered");
+    assert_eq!(std::fs::read(&state).unwrap(), br#"{"skipped":["0.3.0"]}"#);
+    std::fs::remove_dir(&installed).unwrap();
+    std::fs::rename(root.join("installed"), &installed).unwrap();
+    assert!(b.check(true));
+    assert_eq!(b.saved().skipped, [v("0.3.0")], "the skip survived");
+}
+
 #[test]
 fn hints_offer_only_modules_downloads_would_install() {
     let module = |id: &str| Module {

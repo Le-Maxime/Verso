@@ -6,8 +6,9 @@
 //! and `backfilled` (the first *Sync now*'s backfill ran) belong to `login`
 //! and are cleared when it changes ([`State::for_login`]); the keys and
 //! `pending` stay, as they don't depend on the account. Everything here can be
-//! rebuilt, so a missing or broken file loads empty (logged) with a new
-//! device id; load it once and keep it.
+//! rebuilt, so a missing or broken file loads empty (a broken one set aside
+//! as `.bad`) with a new device id; load it once and keep it. One that can't
+//! be read isn't replaced: the worker reads it again before each job.
 use super::{Key, Local, Remote};
 use crate::library::Stamp;
 use serde::{Deserialize, Serialize};
@@ -58,13 +59,15 @@ impl State {
     pub fn path(data: &Path) -> PathBuf {
         data.join(FILE)
     }
-    /// The saved state, or an empty one; with a device id either way.
-    pub fn load(path: &Path) -> Self {
-        let mut state: Self = crate::store::read(path).unwrap_or_default();
+    /// The saved state, or an empty one; with a device id either way. A
+    /// file that can't be read is an error: an empty state would push under
+    /// a new device id and save over the queue.
+    pub fn load(path: &Path) -> anyhow::Result<Self> {
+        let mut state: Self = crate::store::read_to_edit(path)?.unwrap_or_default();
         if state.device_id.is_empty() {
             state.device_id = new_device_id();
         }
-        state
+        Ok(state)
     }
     pub fn save(&self, path: &Path) -> anyhow::Result<()> {
         crate::store::atomic(path, self)

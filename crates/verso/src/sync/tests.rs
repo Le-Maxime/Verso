@@ -46,10 +46,10 @@ fn partial_md5_matches_koreader() -> anyhow::Result<()> {
 }
 
 #[test]
-fn state_caches_keys_by_stamp_and_a_broken_file_loads_empty() -> anyhow::Result<()> {
+fn state_caches_keys_by_stamp_and_a_broken_file_loads_empty_but_an_unreadable_one_fails() -> anyhow::Result<()> {
     let dir = tempfile::tempdir()?;
     let path = State::path(dir.path());
-    let mut state = State::load(&path);
+    let mut state = State::load(&path)?;
     assert_eq!(state.device_id.len(), 32, "a new device id");
     let stamp = Stamp { size: 10, modified_secs: 1, modified_nanos: 0 };
     let key = |k: &str| Ok(Key(k.into()));
@@ -60,7 +60,7 @@ fn state_caches_keys_by_stamp_and_a_broken_file_loads_empty() -> anyhow::Result<
     state.refuse("b1", remote(300, "PHONE", Some("/a"), Some(0.5)), "login");
     state.save(&path)?;
 
-    let mut loaded = State::load(&path);
+    let mut loaded = State::load(&path)?;
     assert_eq!(loaded, state, "round trip, device id included");
     // A changed file gets a new key; a failed one leaves the cache alone.
     let changed = Stamp { modified_secs: 2, ..stamp.clone() };
@@ -70,7 +70,7 @@ fn state_caches_keys_by_stamp_and_a_broken_file_loads_empty() -> anyhow::Result<
 
     // A file from before `refused` loads.
     std::fs::write(&path, r#"{"device_id":"ABC","pushed":{"b1":5}}"#)?;
-    let old = State::load(&path);
+    let old = State::load(&path)?;
     assert_eq!((old.device_id.as_str(), old.pushed.get("b1"), old.refused.len()), ("ABC", Some(&5), 0));
     // An older file with `refused_login` and no `backfilled` maps `refused_login`
     // into `login`, keeps `refused`, and defaults `backfilled` to `false`.
@@ -82,24 +82,29 @@ fn state_caches_keys_by_stamp_and_a_broken_file_loads_empty() -> anyhow::Result<
         "refused_login": "old-login",
     });
     std::fs::write(&path, legacy.to_string())?;
-    let migrated = State::load(&path);
+    let migrated = State::load(&path)?;
     assert_eq!(migrated.login, "old-login");
     assert_eq!(migrated.refused.len(), 1);
     assert!(!migrated.backfilled);
     // A remembered record that doesn't parse goes alone.
     let json = serde_json::json!({"device_id": "ABC", "pushed": {"b1": 5}, "refused": {"b1": refused, "b2": {"timestamp": "x"}}});
     std::fs::write(&path, json.to_string())?;
-    let partly = State::load(&path);
+    let partly = State::load(&path)?;
     assert_eq!(
         (partly.pushed.get("b1"), partly.refused.keys().map(String::as_str).collect::<Vec<_>>()),
         (Some(&5), vec!["b1"])
     );
 
     std::fs::write(&path, r#"{"device_id":"ABC","pending":{"b1":7}}"#)?;
-    let broken = State::load(&path);
+    let broken = State::load(&path)?;
     assert!(broken.pending.is_empty() && broken.pushed.is_empty());
     assert_eq!(broken.device_id.len(), 32);
     assert_ne!(broken.device_id, state.device_id);
+    assert!(dir.path().join(format!("{}.bad", super::state::FILE)).exists(), "set aside");
+
+    // One that can't be read isn't taken for empty.
+    std::fs::create_dir(&path)?;
+    assert!(State::load(&path).is_err());
     Ok(())
 }
 

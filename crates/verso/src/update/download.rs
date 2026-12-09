@@ -123,6 +123,7 @@ impl DownloadError {
                 "The update failed verification"
             }
             DownloadError::Check(CheckError::Refused(_)) => "This update can’t be installed",
+            DownloadError::Check(CheckError::Unread) => "Couldn’t read the update records",
             DownloadError::LowBattery(_) => "The battery is low",
             DownloadError::NotEnoughSpace { .. } | DownloadError::DiskFull => "Not enough space",
             DownloadError::UpToDate => "Already up to date",
