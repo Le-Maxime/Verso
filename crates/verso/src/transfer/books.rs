@@ -304,27 +304,62 @@ impl Books {
         Response::json(200, &json!({ "ok": true, "warning": warning }))
     }
 
+    /// A library book's title, author, annotation identity and records in
+    /// saved order, or the error response: 404 for an unknown book or one
+    /// without highlights.
+    fn book_highlights(&self, id: &str) -> Result<(String, String, String, Collection), Response> {
+        let index = self.library.current();
+        let Some(book) = index.books.iter().find(|b| b.available && b.id == id) else {
+            return Err(err(404, "Book not found."));
+        };
+        let ann_id = annotation_id_of(book);
+        let collection = Collection::load(&self.store, ann_id).map_err(|e| {
+            log::warn!("web app: reading highlights for {}: {e:#}", book.id);
+            err(500, "Couldn't read this book's highlights.")
+        })?;
+        if collection.records.is_empty() {
+            return Err(err(404, "This book has no highlights."));
+        }
+        Ok((book.metadata.title.clone(), book.metadata.authors.clone(), ann_id.to_owned(), collection))
+    }
+
+    /// `GET /api/highlights/<id>/preview`: the records the Markdown download
+    /// holds, as JSON for the web app's preview, in saved order. Dates are
+    /// local time like the download's; there are no pages (no layout here).
+    pub fn highlights_preview(&self, id: &str) -> Response {
+        let (title, author, _, collection) = match self.book_highlights(id) {
+            Ok(found) => found,
+            Err(response) => return response,
+        };
+        let records: Vec<Value> = collection
+            .records
+            .iter()
+            .map(|a| {
+                json!({
+                    "kind": a.kind,
+                    "style": a.style,
+                    "color": a.color,
+                    "quotation": a.quotation,
+                    "chapter": a.chapter,
+                    "note": a.note.as_deref().map(str::trim).filter(|n| !n.is_empty()),
+                    "created": annotations::created_local(&a.created),
+                })
+            })
+            .collect();
+        Response::json(200, &json!({ "title": title, "author": author, "records": records }))
+    }
+
     /// `GET /api/highlights/<id>`: one book's highlights, bookmarks and notes as UTF-8
     /// Markdown, in saved order (looked up by `annotation_id`).
     pub fn highlights(&self, id: &str) -> Response {
-        let index = self.library.current();
-        let Some(book) = index.books.iter().find(|b| b.available && b.id == id) else {
-            return err(404, "Book not found.");
+        let (title, author, ann_id, collection) = match self.book_highlights(id) {
+            Ok(found) => found,
+            Err(response) => return response,
         };
-        let ann_id = annotation_id_of(book);
-        let collection = match Collection::load(&self.store, ann_id) {
-            Ok(c) => c,
-            Err(e) => {
-                log::warn!("web app: reading highlights for {}: {e:#}", book.id);
-                return err(500, "Couldn't read this book's highlights.");
-            }
-        };
-        if collection.records.is_empty() {
-            return err(404, "This book has no highlights.");
-        }
+        let ann_id = ann_id.as_str();
         let exp = export::Export {
-            title: book.metadata.title.clone(),
-            author: book.metadata.authors.clone(),
+            title,
+            author,
             records: collection.records,
             // No layout here: entries are listed without a page.
             pages: vec![],

@@ -146,6 +146,11 @@ details.group[open] summary::before { content: "▾"; }
   margin-bottom: .75rem;
 }
 .hl-summary { color: var(--ink2); font-size: .92rem; }
+.hl-open {
+  border: 0; background: none; padding: 0; border-radius: .2rem; text-align: left;
+  font-weight: 500; word-break: break-word; display: inline;
+}
+.hl-open:hover { text-decoration: underline; }
 .card-list {
   list-style: none; margin: 0; padding: 0;
   border: 1px solid var(--line); border-radius: .55rem; background: #fff; overflow: hidden;
@@ -257,6 +262,72 @@ details.group[open] summary::before { content: "▾"; }
   width: 1.25rem; height: 1.25rem; stroke: currentColor; fill: none;
   stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;
 }
+.hl-preview {
+  position: fixed; inset: 0; z-index: 20; background: var(--paper);
+  display: flex; flex-direction: column;
+}
+.hlp-bar {
+  display: flex; align-items: center; gap: .6rem; padding: .55rem .9rem;
+  border-bottom: 1px solid var(--line); background: #fff;
+}
+.hlp-bar-title {
+  flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--ink2); font-size: .92rem;
+}
+.hlp-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.hlp-page { max-width: 42rem; margin: 0 auto; padding: 2.25rem 1.25rem calc(3rem + env(safe-area-inset-bottom)); }
+.hlp-page > .empty { margin-top: 2rem; }
+.hlp-head { padding-bottom: 1.1rem; border-bottom: 1px solid var(--line); }
+.hlp-title { margin: 0; font: 600 1.85rem/1.2 Georgia, "Times New Roman", serif; word-break: break-word; }
+.hlp-author { margin: .35rem 0 0; color: var(--ink2); font: italic 1.05rem/1.4 Georgia, "Times New Roman", serif; }
+.hlp-stats { margin: .9rem 0 0; color: var(--ink2); font-size: .88rem; }
+.hlp-chapter {
+  display: flex; align-items: center; gap: .75rem; margin: 2.25rem 0 .9rem;
+  font: 600 .78rem/1.3 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  letter-spacing: .08em; text-transform: uppercase; color: var(--ink2);
+}
+.hlp-chapter::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
+.hlp-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .8rem; }
+.hlp-quote {
+  --fill: #ffde6e; --mark: #c89600;
+  margin: 0; padding: 1rem 1.15rem .8rem; background: #fff;
+  border: 1px solid var(--line); border-left: 3px solid var(--mark); border-radius: .5rem;
+}
+/* The colour screens' tints (gfx/canvas.rs). */
+.hlp-quote[data-color="orange"] { --fill: #ffb687; --mark: #e66e00; }
+.hlp-quote[data-color="blue"] { --fill: #aad2ff; --mark: #1e64dc; }
+.hlp-quote[data-color="pink"] { --fill: #ffb4d2; --mark: #d23282; }
+.hlp-quote[data-color="green"] { --fill: #afe196; --mark: #28963c; }
+.hlp-quote blockquote { margin: 0; font: 1.08rem/1.65 Georgia, "Times New Roman", serif; word-break: break-word; }
+.hlp-quote blockquote p { margin: 0; white-space: pre-line; }
+.hlp-quote blockquote p + p { margin-top: .6rem; }
+.hlp-mark { -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+.hlp-quote[data-style="highlight"] .hlp-mark { background: var(--fill); padding: .05em .15em; border-radius: .15em; }
+.hlp-quote[data-style="underline"] .hlp-mark {
+  text-decoration: underline 2px var(--mark); text-underline-offset: .22em; text-decoration-skip-ink: none;
+}
+.hlp-quote[data-style="strikethrough"] .hlp-mark { text-decoration: line-through 2px var(--mark); }
+.hlp-note {
+  margin: .8rem 0 0; padding: .6rem .8rem; background: var(--wash); border-radius: .4rem;
+  font-size: .95rem; white-space: pre-line; word-break: break-word;
+}
+.hlp-note-label {
+  display: block; margin-bottom: .15rem; color: var(--ink2);
+  font-size: .72rem; font-weight: 600; letter-spacing: .08em; text-transform: uppercase;
+}
+.hlp-meta { margin: .65rem 0 0; color: var(--ink2); font-size: .8rem; }
+.hlp-bookmark {
+  display: flex; align-items: baseline; gap: .55rem; padding: .55rem .2rem;
+  color: var(--ink2); font-size: .92rem; border-bottom: 1px dashed var(--line);
+}
+.hlp-bookmark svg {
+  flex: none; align-self: center; width: 1rem; height: 1rem;
+  stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linejoin: round;
+}
+.hlp-bookmark-words { flex: 1; min-width: 0; font-style: italic; color: var(--ink); word-break: break-word; }
+.hlp-bookmark-label { flex: none; font-weight: 600; color: var(--ink2); }
+.hlp-bookmark-date { flex: none; font-size: .8rem; }
+.hlp-bookmark .hlp-note { flex-basis: 100%; }
 footer { padding: 1.5rem 1.25rem; text-align: center; color: var(--ink2); font-size: .85rem; }
 footer a { color: inherit; }
 </style>
@@ -535,6 +606,17 @@ footer a { color: inherit; }
   </div>
 </div>
 
+<div id="hl-preview" class="hl-preview" role="dialog" aria-modal="true" aria-labelledby="hl-preview-bar-title" hidden>
+  <div class="hlp-bar">
+    <button type="button" id="hl-preview-close" class="icon-btn" aria-label="Close preview" title="Close"></button>
+    <span id="hl-preview-bar-title" class="hlp-bar-title"></span>
+    <a class="btn" id="hl-preview-download" download="">Download</a>
+  </div>
+  <div class="hlp-scroll" id="hl-preview-scroll">
+    <article class="hlp-page" id="hl-preview-body" aria-live="polite"></article>
+  </div>
+</div>
+
 <template id="icon-folder">
   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h6l2 2h10v11H3z"/></svg>
 </template>
@@ -560,6 +642,12 @@ footer a { color: inherit; }
     <path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/>
   </svg>
 </template>
+<template id="icon-eye">
+  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>
+</template>
+<template id="icon-bookmark">
+  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-6-4.5L6 21z"/></svg>
+</template>
 <template id="icon-chevron-left">
   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
 </template>
@@ -579,6 +667,7 @@ function show(view) {
     closeConfirm();
     closeDialog(false);
     closeShotViewer();
+    closeHighlightPreview();
   }
   for (const v of views) $(v).hidden = v !== view;
 }
@@ -672,6 +761,7 @@ function select(name) {
   // The viewer covers the tab bar, so switching tabs closes it. It is hidden
   // when select("books") first runs above, before the viewer's state exists.
   if (!$("shot-viewer").hidden) closeShotViewer();
+  if (!$("hl-preview").hidden) closeHighlightPreview();
   for (const tab of document.querySelectorAll("[role=tab]")) {
     const on = tab.id === "tab-" + name;
     tab.setAttribute("aria-selected", on);
@@ -947,9 +1037,11 @@ function renderHighlights() {
 
     const info = document.createElement("div");
     info.className = "book-info";
-    const title = document.createElement("span");
-    title.className = "book-title";
+    const title = document.createElement("button");
+    title.type = "button";
+    title.className = "hl-open";
     title.textContent = b.title || b.filename;
+    title.addEventListener("click", () => openHighlightPreview(b, title));
     info.appendChild(title);
     if (b.author) {
       const author = document.createElement("span");
@@ -974,7 +1066,15 @@ function renderHighlights() {
     dl.title = "Download Markdown highlights";
     dl.setAttribute("aria-label", "Download highlights for " + (b.title || b.filename));
     dl.appendChild(svgIcon("icon-download"));
-    meta.appendChild(dl);
+
+    const view = document.createElement("button");
+    view.type = "button";
+    view.className = "icon-btn";
+    view.title = "Preview highlights";
+    view.setAttribute("aria-label", "Preview highlights for " + (b.title || b.filename));
+    view.appendChild(svgIcon("icon-eye"));
+    view.addEventListener("click", () => openHighlightPreview(b, view));
+    meta.append(view, dl);
 
     li.append(info, meta);
     ul.appendChild(li);
@@ -984,6 +1084,200 @@ function renderHighlights() {
 
 $("book-search").addEventListener("input", renderBooks);
 $("hl-search").addEventListener("input", renderHighlights);
+
+// The preview: one book's highlights as cards grouped by chapter, read-only.
+// Records come in saved order, so a chapter's cards gather where the chapter
+// first appears. Each fetch has a serial, so a slow answer for a book the
+// reader already left is dropped.
+let hlPreviewSerial = 0;
+let hlPreviewReturnFocus = null;
+
+async function openHighlightPreview(book, opener) {
+  const serial = ++hlPreviewSerial;
+  const label = book.title || book.filename;
+  hlPreviewReturnFocus = opener && document.contains(opener) ? opener : null;
+  $("hl-preview-bar-title").textContent = label;
+  $("hl-preview-download").href = "/api/highlights/" + encodeURIComponent(book.id);
+  $("hl-preview-download").setAttribute("aria-label", "Download highlights for " + label + " as Markdown");
+  const body = $("hl-preview-body");
+  body.replaceChildren(previewEmpty("Loading highlights…"));
+  $("hl-preview-scroll").scrollTop = 0;
+  $("hl-preview").hidden = false;
+  document.body.style.overflow = "hidden";
+  $("hl-preview-close").focus();
+
+  const response = await call("/api/highlights/" + encodeURIComponent(book.id) + "/preview");
+  if (serial !== hlPreviewSerial) return;
+  if (response.status === 401) {
+    show("signin");
+    return;
+  }
+  const data = await response.json().catch(() => null);
+  if (serial !== hlPreviewSerial) return;
+  if (!response.ok || !data || !Array.isArray(data.records)) {
+    body.replaceChildren(previewEmpty((data && data.error) || "Couldn't load this book's highlights."));
+    return;
+  }
+  renderHighlightPreview(data);
+}
+
+function previewEmpty(text) {
+  const p = document.createElement("p");
+  p.className = "empty";
+  p.textContent = text;
+  return p;
+}
+
+// "2026-11-14 23:08:00" (local) or KOReader's zone-less dates as a short date;
+// anything else as it is.
+function previewDate(created) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2}))?/.exec(created || "");
+  if (!m) return created || "";
+  const d = new Date(+m[1], +m[2] - 1, +m[3], +(m[4] || 0), +(m[5] || 0));
+  if (isNaN(d)) return created;
+  return d.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+}
+
+function plural(n, one, many) {
+  return n + " " + (n === 1 ? one : many);
+}
+
+const STYLE_NAMES = { highlight: "Highlight", underline: "Underline", strikethrough: "Strikethrough" };
+const COLOR_NAMES = { yellow: "Yellow", orange: "Orange", blue: "Blue", pink: "Pink", green: "Green" };
+
+function previewNote(text) {
+  const note = document.createElement("div");
+  note.className = "hlp-note";
+  const label = document.createElement("span");
+  label.className = "hlp-note-label";
+  label.textContent = "Note";
+  note.append(label, document.createTextNode(text));
+  return note;
+}
+
+function renderHighlightPreview(data) {
+  const records = data.records || [];
+  const body = $("hl-preview-body");
+  const head = document.createElement("div");
+  head.className = "hlp-head";
+  const title = document.createElement("h2");
+  title.className = "hlp-title";
+  title.textContent = data.title || "Untitled";
+  head.appendChild(title);
+  if (data.author) {
+    const author = document.createElement("p");
+    author.className = "hlp-author";
+    author.textContent = data.author;
+    head.appendChild(author);
+  }
+  const bookmarks = records.filter((r) => r.kind === "bookmark").length;
+  const notes = records.filter((r) => r.note).length;
+  const counts = [plural(records.length - bookmarks, "highlight", "highlights")];
+  if (bookmarks) counts.push(plural(bookmarks, "bookmark", "bookmarks"));
+  if (notes) counts.push(plural(notes, "note", "notes"));
+  const stats = document.createElement("p");
+  stats.className = "hlp-stats";
+  stats.textContent = counts.join(" · ");
+  head.appendChild(stats);
+
+  const chapters = new Map();
+  for (const r of records) {
+    const name = (r.chapter || "").replace(/\s+/g, " ").trim() || "Untitled chapter";
+    if (!chapters.has(name)) chapters.set(name, []);
+    chapters.get(name).push(r);
+  }
+
+  const parts = [head];
+  for (const [name, entries] of chapters) {
+    const h = document.createElement("h3");
+    h.className = "hlp-chapter";
+    h.textContent = name;
+    const ul = document.createElement("ul");
+    ul.className = "hlp-list";
+    for (const r of entries) ul.appendChild(r.kind === "bookmark" ? previewBookmark(r) : previewHighlight(r));
+    parts.push(h, ul);
+  }
+  body.replaceChildren(...parts);
+}
+
+function previewHighlight(r) {
+  const li = document.createElement("li");
+  const fig = document.createElement("figure");
+  fig.className = "hlp-quote";
+  const style = STYLE_NAMES[r.style] ? r.style : "highlight";
+  const color = COLOR_NAMES[r.color] ? r.color : "yellow";
+  fig.dataset.style = style;
+  fig.dataset.color = color;
+  const quote = document.createElement("blockquote");
+  for (const para of (r.quotation || "").trim().split(/\n\s*\n/)) {
+    const p = document.createElement("p");
+    const mark = document.createElement("span");
+    mark.className = "hlp-mark";
+    mark.textContent = para.trim();
+    p.appendChild(mark);
+    quote.appendChild(p);
+  }
+  fig.appendChild(quote);
+  if (r.note) fig.appendChild(previewNote(r.note));
+  // Like the download, a yellow fill (the default) goes unnamed.
+  const meta = [];
+  if (style !== "highlight" || color !== "yellow") meta.push(STYLE_NAMES[style] + " · " + COLOR_NAMES[color]);
+  const date = previewDate(r.created);
+  if (date) meta.push(date);
+  if (meta.length) {
+    const cap = document.createElement("figcaption");
+    cap.className = "hlp-meta";
+    cap.textContent = meta.join(" · ");
+    if (r.created) cap.title = r.created;
+    fig.appendChild(cap);
+  }
+  li.appendChild(fig);
+  return li;
+}
+
+function previewBookmark(r) {
+  const li = document.createElement("li");
+  li.className = "hlp-bookmark";
+  const label = document.createElement("span");
+  label.className = "hlp-bookmark-label";
+  label.textContent = "Bookmark";
+  const words = document.createElement("span");
+  words.className = "hlp-bookmark-words";
+  const text = (r.quotation || "").replace(/\s+/g, " ").trim();
+  words.textContent = text ? "“" + text + "…”" : "";
+  li.append(svgIcon("icon-bookmark"), label, words);
+  const date = previewDate(r.created);
+  if (date) {
+    const when = document.createElement("span");
+    when.className = "hlp-bookmark-date";
+    when.textContent = date;
+    if (r.created) when.title = r.created;
+    li.appendChild(when);
+  }
+  if (r.note) li.appendChild(previewNote(r.note));
+  return li;
+}
+
+function closeHighlightPreview() {
+  hlPreviewSerial++;
+  const preview = $("hl-preview");
+  if (preview.hidden) return;
+  preview.hidden = true;
+  document.body.style.overflow = "";
+  $("hl-preview-body").replaceChildren();
+  const back = hlPreviewReturnFocus;
+  hlPreviewReturnFocus = null;
+  if (back && document.contains(back)) back.focus();
+}
+
+$("hl-preview-close").appendChild(svgIcon("icon-close"));
+$("hl-preview-close").addEventListener("click", closeHighlightPreview);
+document.addEventListener("keydown", (ev) => {
+  if (ev.key === "Escape" && !$("hl-preview").hidden) {
+    ev.preventDefault();
+    closeHighlightPreview();
+  }
+});
 
 // ---- Screenshots tab ----
 

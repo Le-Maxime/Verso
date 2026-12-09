@@ -832,6 +832,10 @@ when you exit to connect over USB, or after 10 minutes without activity.
   above) is refused with the reason. You can also search books
   (accents don't matter), download them or delete them.
 - **Highlights:** the books you highlighted in, with a search of their own.
+  Tap a book's title or its eye button to preview its highlights, notes and
+  bookmarks on the page, grouped by chapter and shown in each highlight's
+  style and colour. The preview has no page numbers. Chapters appear in the
+  order you first highlighted in them, which can differ from the book's order.
   Download one book's highlights as Markdown, or all of them with **Download
   all (.zip)**.
 - **Screenshots:** the pictures taken with the Screenshot tile, newest first.
