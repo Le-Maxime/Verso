@@ -514,7 +514,7 @@ fn answers_go_to_their_asker_and_never_pile_up() {
 }
 
 #[test]
-fn network_errors_back_off_in_steps_and_retry_after_wins() {
+fn network_errors_back_off_in_steps_and_retry_after_only_lengthens_them() {
     let now = Instant::now();
     let mut backoff = Backoff::default();
     let mins = |m: u64| Duration::from_secs(m * 60);
@@ -524,8 +524,11 @@ fn network_errors_back_off_in_steps_and_retry_after_wins() {
         assert!(backoff.blocked(now + mins(step) - Duration::from_secs(1)));
         assert!(!backoff.blocked(now + mins(step)));
     }
-    backoff.fail(now, Some(Duration::from_secs(30)));
-    assert_eq!(backoff.until, Some(now + Duration::from_secs(30)));
+    // A crafted or broken header: too short, too long, past `Instant`'s range.
+    for (wish, wait) in [(30, mins(15)), (0, mins(15)), (40 * 60, mins(40)), (u64::MAX, MAX_RETRY_AFTER)] {
+        backoff.fail(now, Some(Duration::from_secs(wish)));
+        assert_eq!(backoff.until, Some(now + wait), "Retry-After: {wish}");
+    }
     backoff.succeed();
     assert!(!backoff.blocked(now));
     backoff.fail(now, None);

@@ -30,7 +30,8 @@
 //!   pulls or sends on its triggers. Automatic checking asks at an open or
 //!   a wake only while that moment's toggle (`check_on_open`,
 //!   `check_on_wake`) is on.
-//! - Network errors back off (1, 5, 15 min, or the server's `Retry-After`)
+//! - Network errors back off (1, 5, 15 min, or the server's longer
+//!   `Retry-After`, at most an hour)
 //!   and keep `pending`; the thread retries a flush when the back-off ends.
 //!   A 401 stops automatic sync until the login changes. *Sync now* tries
 //!   regardless of both.
@@ -63,6 +64,9 @@ use std::time::{Duration, Instant};
 
 /// Network errors wait this long before the next try, step by step.
 const BACKOFF: [Duration; 3] = [Duration::from_secs(60), Duration::from_secs(5 * 60), Duration::from_secs(15 * 60)];
+/// The longest `Retry-After` honoured: the header is the server's to set,
+/// and a huge value would overflow `Instant` (an abort) or stop sync.
+const MAX_RETRY_AFTER: Duration = Duration::from_secs(60 * 60);
 /// How long sleep's send may take, all requests together.
 pub const SLEEP_SEND: Duration = Duration::from_secs(3);
 /// Replies waiting to be taken; older ones are dropped (a pull for a book
@@ -461,11 +465,12 @@ impl Backoff {
     fn blocked(&self, now: Instant) -> bool {
         self.until.is_some_and(|until| now < until)
     }
-    /// `retry_after`: the server's wish, which wins over the steps.
+    /// `retry_after`: the server's wish, which may lengthen the step up to
+    /// [`MAX_RETRY_AFTER`] but never shorten it (a `0` would retry in a loop).
     fn fail(&mut self, now: Instant, retry_after: Option<Duration>) {
         let step = BACKOFF[self.failures.min(BACKOFF.len() - 1)];
         self.failures += 1;
-        self.until = Some(now + retry_after.unwrap_or(step));
+        self.until = Some(now + retry_after.map_or(step, |wish| wish.clamp(step, MAX_RETRY_AFTER.max(step))));
     }
     fn succeed(&mut self) {
         *self = Self::default();
