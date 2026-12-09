@@ -365,6 +365,15 @@ fn the_highlight_follows_each_dictionarys_match_and_a_drag_looks_up_the_passage_
     settle(&mut r);
     assert_eq!(shown(&r), "in");
     assert!(select(&commands).is_none());
+    // A fitted phrase looked up again (Extend, Done, Dict) stays as it is:
+    // its context is for the word it grew from.
+    r.overlay = Overlay::None;
+    r.selection.clear();
+    r.selection.selected = Some(Selection { text: "in spite of".into(), range: phrase.clone(), ..word.clone() });
+    test_cx(&theme, |cx| r.lookup("in spite of", Tab::Dictionary, cx));
+    settle(&mut r);
+    assert_eq!(shown(&r), "in spite of");
+    assert!(select(&commands).is_none(), "the phrase stays selected");
     drop(r);
     remove_store("lookup-fit");
 }

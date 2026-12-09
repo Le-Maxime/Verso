@@ -290,9 +290,11 @@ impl Lookup {
         lookup
     }
     /// Looks the word up in `context`, the units around it, so each
-    /// dictionary can match a longer span (`with_context(None)` changes
-    /// nothing).
+    /// dictionary can match a longer span. A context whose selected unit
+    /// isn't the query (a selection already fitted to a match, looked up
+    /// again) is dropped, as the dictionaries would; then nothing changes.
     pub fn with_context(mut self, context: Option<ContextWindow>) -> Self {
+        let context = context.filter(|c| c.selected() == Some(self.query.as_str()));
         if context.is_some() {
             self.context = context;
             if self.asked {
