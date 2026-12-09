@@ -1281,8 +1281,42 @@ const CRENGINE_FIXES: &[(&str, &str, &str)] = &[
     ),
     // Bump the formatting version when a fix changes layout, so cached .cr3
     // layouts invalidate cleanly (0x0037: FriBidi; 0x0038: no indent on
-    // centered paragraphs; 0x0039: non-linear-combining test).
-    ("crengine/src/lvtinydom.cpp", "#define FORMATTING_VERSION_ID 0x0036", "#define FORMATTING_VERSION_ID 0x0039"),
+    // centered paragraphs; 0x0039: non-linear-combining test; 0x003A: small
+    // caps synthesized outside full shaping).
+    ("crengine/src/lvtinydom.cpp", "#define FORMATTING_VERSION_ID 0x0036", "#define FORMATTING_VERSION_ID 0x003A"),
+    // HarfBuzz light and FreeType shaping draw the original codepoints, so a
+    // font's own 'smcp' never applies there and font-variant: small-caps came
+    // out as plain lowercase. Synthesize small caps unless shaping is full.
+    (
+        "crengine/src/lvfntman.cpp",
+        "                               && !face.has_small_caps;",
+        "                               && (!face.has_small_caps || GetKerningMode() != KERNING_MODE_HARFBUZZ);",
+    ),
+    // That choice is made when an instance is cached, and another open book
+    // (one promoted to full shaping, say) can keep it cached, so drop the
+    // small-caps instances when shaping crosses full.
+    (
+        "crengine/src/lvfntman.cpp",
+        "    virtual void SetKerningMode( kerning_mode_t mode )\n    {\n        FONT_MAN_GUARD\n        _kerningMode = mode;",
+        "    virtual void SetKerningMode( kerning_mode_t mode )\n    {\n        FONT_MAN_GUARD\n        if ((_kerningMode == KERNING_MODE_HARFBUZZ) != (mode == KERNING_MODE_HARFBUZZ))\n            _instance_cache.evictFeatures(LFNT_OT_FEATURES_P_SMCP | LFNT_OT_FEATURES_P_C2SC);\n        _kerningMode = mode;",
+    ),
+    (
+        "crengine/src/lvfntman.cpp",
+        "    // Full reset used only in the destructor.\n    void clearAll() {",
+        "    // Verso: evict instances requested with any of these features.\n    void evictFeatures(int mask) {\n        for (int i = _entries.length() - 1; i >= 0; i--)\n            if (_entries[i].key.features & mask)\n                _entries.remove(i);\n    }\n    // Full reset used only in the destructor.\n    void clearAll() {",
+    ),
+    // Alpha blends divided by 256, so a translucent white background over
+    // white came out 254: a grey band on MTK panels. Round by 255 instead.
+    (
+        "crengine/src/lvdrawbuf.cpp",
+        "        const lUInt8 v = ((dst * alpha + src * opaque) >> 8);",
+        "        const lUInt8 v = DIV255(dst * alpha + src * opaque);",
+    ),
+    (
+        "crengine/src/lvdrawbuf.cpp",
+        "        const lUInt32 n1 = (((dst & 0xFF00FF) * alpha + (src & 0xFF00FF) * opaque) >> 8) & 0xFF00FF;\n        const lUInt32 n2 = (((dst & 0x00FF00) * alpha + (src & 0x00FF00) * opaque) >> 8) & 0x00FF00;\n        dst = n1 | n2;",
+        "        const lUInt32 r = DIV255(((dst >> 16) & 0xFF) * alpha + ((src >> 16) & 0xFF) * opaque);\n        const lUInt32 g = DIV255(((dst >> 8) & 0xFF) * alpha + ((src >> 8) & 0xFF) * opaque);\n        const lUInt32 b = DIV255((dst & 0xFF) * alpha + (src & 0xFF) * opaque);\n        dst = (r << 16) | (g << 8) | b;",
+    ),
     // CSS_CR_HINT_NON_LINEAR_COMBINING is two bits, one of them plain
     // non-linear's, so STYLE_HAS_CR_HINT() also sees a plain non-linear element
     // (a linear="no" DocFragment) as combining. Footnote asides inside it then

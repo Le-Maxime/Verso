@@ -232,6 +232,9 @@ pub(crate) fn fallback_faces_for(available: &HashSet<String>, language: &str) ->
         &["Noto Serif Sinhala"],
         &["Noto Serif Gurmukhi"],
         &["Noto Serif Oriya"],
+        // Symbols and dingbats (✦, ✧) that no reading font has, after every
+        // script: Amazon's Code2000 covers them.
+        &["Code2000"],
     ];
 
     let mut chosen: Vec<&str> = Vec::new();
@@ -1337,11 +1340,19 @@ mod tests {
 
     #[test]
     fn han_fallback_follows_book_language() {
-        let kindle: HashSet<String> =
-            ["STBShusong", "STSongTC", "TBMincho", "NotoSerifKR", "Noto Naskh Arabic", "Noto Serif Thai", "Padauk"]
-                .into_iter()
-                .map(String::from)
-                .collect();
+        let kindle: HashSet<String> = [
+            "Code2000",
+            "STBShusong",
+            "STSongTC",
+            "TBMincho",
+            "NotoSerifKR",
+            "Noto Naskh Arabic",
+            "Noto Serif Thai",
+            "Padauk",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
 
         let first = |lang: &str| fallback_faces_for(&kindle, lang).split('|').next().unwrap_or("").to_string();
         assert_eq!(first("ja"), "TBMincho");
@@ -1361,6 +1372,7 @@ mod tests {
         assert!(list.contains(&"Noto Serif Thai"));
         assert!(list.contains(&"Padauk"));
         assert!(!list.contains(&"Noto Sans Hebrew"));
+        assert_eq!(list.last(), Some(&"Code2000"), "symbols come after every script");
         let unique: HashSet<_> = list.iter().copied().collect();
         assert_eq!(unique.len(), list.len());
 

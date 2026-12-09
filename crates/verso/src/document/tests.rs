@@ -13,7 +13,7 @@ mod rtl_checks;
 mod search_checks;
 
 use bookmark_checks::{bookmark_checks, textless_bookmark_checks};
-use draw_checks::{color_draw_checks, image_scaling_checks, viewer_image_checks};
+use draw_checks::{color_draw_checks, image_scaling_checks, small_caps_and_blend_checks, viewer_image_checks};
 use format_checks::{fb2_txt_checks, markdown_checks, missing_mimetype_checks, toc_checks};
 use hidden_checks::hidden_ranges_checks;
 use layout_checks::{
@@ -387,6 +387,7 @@ fn opens_draws_and_relays_out_a_book() {
     hidden_ranges_checks(&engine, &layout);
     missing_mimetype_checks(&engine, &layout, &book, pages);
     color_draw_checks(&engine, &layout);
+    small_caps_and_blend_checks(&engine, &layout);
     image_scaling_checks(&engine, &layout);
     viewer_image_checks(&engine, &layout);
     bookmark_checks(&engine, &layout, &book);

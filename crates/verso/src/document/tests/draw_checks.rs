@@ -1,7 +1,36 @@
-//! Drawing checks for the book test: color pages, image viewer replies and
-//! image scaling.
+//! Drawing checks for the book test: color pages, small caps and translucent
+//! backgrounds, image viewer replies and image scaling.
 
 use super::*;
+
+/// Small caps appear under every shaping mode, also while another book is
+/// open under another one (fonts cache whether they synthesize them), and a translucent white
+/// background over white stays pure white rather than 254.
+pub(super) fn small_caps_and_blend_checks(engine: &CreEngine, layout: &Layout) {
+    let path = std::env::temp_dir().join(format!("verso-small-caps-{}.epub", std::process::id()));
+    let body = r#"<p>hello world</p><p style="font-variant: small-caps; background-color: rgba(255, 255, 255, 0.6); padding: 1em 0">hello world</p>"#;
+    write_sections_epub(&path, &[body.to_string()]);
+    // A book open under Full (an Arabic one, say) holds fonts that use the
+    // font's own small caps while another opens under Light.
+    let full = engine.open(&path, &Layout { shaping: TextShaping::Full, ..layout.clone() }, None).unwrap();
+    let mut doc = engine.open(&path, &Layout { shaping: TextShaping::Light, ..layout.clone() }, None).unwrap();
+    for shaping in [TextShaping::Light, TextShaping::Full, TextShaping::Light, TextShaping::FreeType] {
+        doc.set_shaping(shaping);
+        let (hits, _) = search_all(&mut doc, "hello", std::time::Duration::from_secs(1));
+        assert_eq!(hits.len(), 2);
+        let width = |doc: &mut CreDocument, hit: &SearchHit| {
+            doc.select(hit.page, &SelectionQuery::Range(hit.range.clone())).unwrap().unwrap().rects[0].w
+        };
+        let (plain, small_caps) = (width(&mut doc, &hits[0]), width(&mut doc, &hits[1]));
+        assert!(small_caps * 10 > plain * 11, "{shaping:?}: small caps {small_caps} vs plain {plain}");
+        let mut buf = vec![255u8; layout.width as usize * layout.height as usize];
+        doc.draw(&mut buf, layout.width as usize, false).unwrap();
+        let near_white = buf.iter().filter(|&&v| (250..255).contains(&v)).count();
+        assert!(near_white < 1000, "{shaping:?}: {near_white} near-white pixels behind the paragraph");
+    }
+    drop((doc, full));
+    let _ = std::fs::remove_file(&path);
+}
 
 /// Renders an EPUB with colored headings, links and an embedded RGB image
 /// via `draw_rgba` and verifies full color reaches the output buffer.
