@@ -496,7 +496,10 @@ impl Recorder {
         // and writing the summary.
         let _lock = lock();
         for year in years {
-            for session in &read_year(&self.root, year).sessions {
+            // Not `read_year`: a year that can't be read would sum as empty,
+            // and the summary would be written wrong and no longer due.
+            let file: Year = read_to_edit(&year_path(&self.root, year))?.unwrap_or_default();
+            for session in &file.sessions {
                 let Some(day) = Day::parse(&session.date) else { continue };
                 if (monday..=today).contains(&day) {
                     summary.week_secs += session.secs;
@@ -593,6 +596,25 @@ mod tests {
         first.write_derived().unwrap();
         let summary = read_summary(root).unwrap();
         assert_eq!((summary.today_secs, summary.week_secs), (160, 160));
+    }
+
+    #[test]
+    fn summary_waits_for_a_year_that_fails_to_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let mut r = recorder(root);
+        r.write_sessions(&[sitting(0, "2026-11-25", 100, 160, 60)]).unwrap();
+        let year = year_path(root, 2026);
+        let aside = root.join("aside.json");
+        std::fs::rename(&year, &aside).unwrap();
+        std::fs::create_dir(&year).unwrap();
+        assert!(r.write_derived().is_err());
+        assert!(read_summary(root).is_none());
+        std::fs::remove_dir(&year).unwrap();
+        std::fs::rename(&aside, &year).unwrap();
+        r.write_derived().unwrap();
+        let summary = read_summary(root).unwrap();
+        assert_eq!((summary.today_secs, summary.week_secs), (60, 60));
     }
 
     #[test]
