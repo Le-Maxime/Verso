@@ -80,7 +80,14 @@ impl TopDrawer {
                 (state, tile.icon(), "Swap keys", sub.into())
             }
             Tile::Sync => (TileState::Off, tile.icon(), "Sync", "Now".into()),
-            Tile::Screenshot => (TileState::Off, tile.icon(), "Screenshot", "Hold for now".into()),
+            // What a tap does, as every other tile's sub-label says what its
+            // tap does; a tap explains itself in the toast it raises.
+            Tile::Screenshot => (
+                TileState::Off,
+                tile.icon(),
+                "Screenshot",
+                format!("In {} seconds", crate::app::SCREENSHOT_DELAY.as_secs()).into(),
+            ),
         }
     }
 

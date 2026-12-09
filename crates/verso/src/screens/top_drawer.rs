@@ -139,8 +139,6 @@ pub enum DrawerEvent {
     Sync,
     /// A tap on Screenshot: save one after a short delay.
     Screenshot,
-    /// A hold on Screenshot: save one now.
-    ScreenshotNow,
     /// Turn the screen.
     Orientation(Orientation),
     /// The rotation panel's Auto-rotate choice.

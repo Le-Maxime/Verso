@@ -151,9 +151,6 @@ pub struct App {
     screenshot: Option<screenshot::Saving>,
     /// A delayed capture (the Screenshot tile's tap) fires at this time.
     screenshot_due: Option<Instant>,
-    /// The rest of the current touch is the Screenshot tile's hold: the screen
-    /// below never saw its `Down`.
-    screenshot_touch: bool,
 }
 
 impl App {
@@ -209,7 +206,6 @@ impl App {
             screenshot_pending: false,
             screenshot: None,
             screenshot_due: None,
-            screenshot_touch: false,
         }
     }
 
@@ -760,7 +756,6 @@ impl App {
         if matches!(g, Gesture::Down(_)) {
             self.touch_down = true;
             self.toast_touch = self.toast.is_some() && self.toast_rect.contains(g.pos());
-            self.screenshot_touch = false;
         } else if g.ends_touch() {
             self.touch_down = false;
             self.relayout_blocked = false;
@@ -821,12 +816,6 @@ impl App {
                     self.needs_redraw = true;
                 }
             }
-            return;
-        }
-        if self.screenshot_touch {
-            // The Screenshot tile's hold acted mid-touch: the rest of it is
-            // nobody's.
-            self.screenshot_touch = !g.ends_touch();
             return;
         }
         if self.drawer_takes(g) {

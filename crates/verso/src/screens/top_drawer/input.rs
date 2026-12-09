@@ -63,19 +63,12 @@ impl TopDrawer {
             return self.rotation.picker.on_gesture(g).map(DrawerEvent::Orientation);
         }
         let mut tapped = None;
-        let mut held = None;
         for (i, (tile, press)) in self.tiles.iter_mut().enumerate() {
             let area = self.layout.tiles.get(i).copied().unwrap_or_default();
             match press.on_gesture(g, area) {
                 Some(PressEvent::Tap) => tapped = Some(*tile),
-                // Only Screenshot has a hold. Its `LongPressEnd` does nothing:
-                // the hold already acted (and closed the drawer).
-                Some(PressEvent::LongPress) if *tile == Tile::Screenshot => held = Some(DrawerEvent::ScreenshotNow),
                 Some(PressEvent::LongPress | PressEvent::LongPressEnd) | None => {}
             }
-        }
-        if held.is_some() {
-            return held;
         }
         self.activate(tapped?)
     }

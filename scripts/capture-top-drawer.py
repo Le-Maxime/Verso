@@ -14,7 +14,7 @@ OUT = sim.out_dir('top-drawer')
 
 SMALL = {'VERSO_SIM_SIZE': '600x800', 'VERSO_SIM_DPI': '167'}
 
-# The new-install tiles before Screenshot joined them (7 with Bluetooth, which the simulator has: 4 + 3
+# The new-install tiles (7 with Bluetooth, which the simulator has: 4 + 3
 # in portrait, one row in landscape) and the set from before they could be
 # chosen, which files without the key keep (SSH third: 4 + 4).
 TILES = ['wifi', 'bluetooth', 'dark_mode', 'orientation', 'refresh', 'transfer', 'settings']
@@ -31,8 +31,8 @@ SYNC = {'drawer_tiles': [*TILES[:5], 'sync', *TILES[5:]],
                           'address': 'http://127.0.0.1:9', 'username': 'reader', 'key': '5f4dcc3b5aa765d61d8327deb882cf99'}}
 # With the About tile, opt-in, saved by its first name (4 + 4).
 ABOUT = {'drawer_tiles': [*TILES[:5], 'system_info', *TILES[5:]]}
-# With the Screenshot tile. Not the new-install order (which puts it after
-# Transfer): kept here so every other tap coordinate in this script stays put.
+# With the Screenshot tile, opt-in, put before Transfer so every other tap
+# coordinate in this script stays put.
 SHOT = {'drawer_tiles': [*TILES[:5], 'screenshot', *TILES[5:]]}
 # About's readings fixed, as in capture-settings-pages.py, so the page it opens
 # looks the same on any machine.

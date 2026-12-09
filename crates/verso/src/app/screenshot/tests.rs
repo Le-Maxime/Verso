@@ -274,8 +274,11 @@ fn has_overlay(png: &image::DynamicImage) -> bool {
     png.to_luma8().enumerate_pixels().any(|(_, y, p)| p.0[0] != bare(y))
 }
 
-/// Opens the drawer and returns the Screenshot tile's centre.
+/// Opens the drawer and returns the Screenshot tile's centre. The tile is
+/// opt-in (More tiles), so the reader here has chosen it.
 fn screenshot_tile(f: &mut Fixture) -> crate::geom::Point {
+    let kind = crate::screens::top_drawer::Tile::Screenshot;
+    f.store.update_settings(|s| s.drawer_tiles.insert(s.drawer_tiles.len() - 1, kind)).unwrap();
     f.app.open_drawer();
     let drawer = f.app.drawer.as_ref().expect("the drawer opens");
     let i = drawer.tile_kinds().iter().position(|&k| k == crate::screens::top_drawer::Tile::Screenshot).unwrap();
@@ -306,17 +309,6 @@ fn a_tap_saves_the_screen_without_the_drawer_or_the_countdown_toast() {
     let mut f = fixture(ColorMode::Gray8);
     let png = tapped_then(&mut f, |_| {});
     assert!(!has_overlay(&png), "neither the drawer nor the toast is in the PNG");
-}
-
-#[test]
-fn a_hold_saves_the_screen_without_the_drawer() {
-    let mut f = fixture(ColorMode::Gray8);
-    let p = screenshot_tile(&mut f);
-    f.app.frame();
-    f.app.on_gesture(Gesture::Down(p));
-    f.app.on_gesture(Gesture::LongPress(p));
-    f.app.frame();
-    assert!(!has_overlay(&saved(&mut f)));
 }
 
 #[test]

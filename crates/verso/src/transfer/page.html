@@ -978,7 +978,7 @@ function renderScreenshots() {
   if (shotData.length === 0) {
     const p = document.createElement("p");
     p.className = "empty";
-    p.textContent = "No screenshots yet. On the {{DEVICE}}, tap the Screenshot tile in the top drawer to capture after 3 seconds, or hold it to capture right away.";
+    p.textContent = "No screenshots yet. On the {{DEVICE}}, tap the Screenshot tile in the top drawer to capture after 3 seconds.";
     list.appendChild(p);
     return;
   }
