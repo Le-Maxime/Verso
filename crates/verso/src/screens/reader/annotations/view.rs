@@ -203,6 +203,26 @@ impl View {
     pub fn row_subs(&self) -> Vec<Option<&str>> {
         self.list.rows.iter().map(|r| r.sub.as_deref()).collect()
     }
+    /// Follows the entries a resolution removed (`State::removed`, numbered
+    /// before the removal): later indices shift down, so an open entry, its
+    /// note editor and a tapped subset keep their records. An open entry
+    /// that was removed itself goes back to the list.
+    pub fn records_removed(&mut self, removed: &[usize], t: &Theme) {
+        if removed.is_empty() {
+            return;
+        }
+        let shift = |i: usize| (!removed.contains(&i)).then(|| i - removed.iter().filter(|&&r| r < i).count());
+        self.ids = self.ids.iter().filter_map(|&i| shift(i)).collect();
+        let (Mode::Detail(i) | Mode::Note(NoteTarget::Existing(i))) = &mut self.mode else { return };
+        if let Some(moved) = shift(*i) {
+            *i = moved;
+            return;
+        }
+        if self.editing_note() {
+            self.focus_note(false, t);
+        }
+        self.mode = Mode::List;
+    }
     /// Refreshes after a worker reply. A view opened for a tapped overlap
     /// keeps that subset; the full list refreshes from the whole collection so
     /// opening it while highlights are still loading populates once ready.
@@ -219,6 +239,7 @@ impl View {
             2 => Some(Kind::Bookmark),
             _ => None,
         };
+        let before = std::mem::take(&mut self.ids);
         self.ids = ids.unwrap_or_else(|| {
             state
                 .ordered()
@@ -227,6 +248,10 @@ impl View {
                 .filter(|&i| self.chip.is_none_or(|c| records.get(i).is_some_and(|a| a.color == c)))
                 .collect()
         });
+        if self.ids != before {
+            // A held tap on a row would open whichever entry moved under it.
+            self.list.cancel_press();
+        }
         let pages = state.pages();
         self.list.rows = self
             .ids

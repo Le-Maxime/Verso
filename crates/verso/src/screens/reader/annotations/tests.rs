@@ -331,6 +331,57 @@ fn bulk_imported_bookmarks_are_placed_on_open_and_lost_ones_removed() {
     assert!(state.collection.manifest.sources.contains("lost"), "not imported again");
     assert_eq!(state.pages(), [Some(2), Some(5), None]);
     assert!(state.pending && state.quiet, "saved without a message");
+    assert_eq!(state.removed, [2], "for the open Notes view to remap");
+}
+#[test]
+fn notes_targets_follow_their_records_past_a_removal_and_a_removed_one_closes() {
+    let t = Theme::for_dpi(300);
+    let screen = Rect::new(0, 0, 1072, 1448);
+    let empty_map = PageMap::default();
+    let empty = PageNumbering { map: &empty_map, mode: PageNumbers::Screen };
+    let state = ready(&["a", "lost", "b", "c"]);
+    let removed = [1];
+    let mut detail = View::new(&t, screen, &state, empty, None, None, &[], false);
+    detail.detail(3);
+    detail.records_removed(&removed, &t);
+    assert!(matches!(detail.mode, Mode::Detail(2)), "still \"c\"");
+    let mut note = View::new(&t, screen, &state, empty, None, None, &[], false);
+    note.edit_note(NoteTarget::Existing(2), &state, &t);
+    note.records_removed(&removed, &t);
+    assert!(matches!(note.mode, Mode::Note(NoteTarget::Existing(1))), "Save writes to \"b\"");
+    note.edit_note(NoteTarget::Existing(1), &state, &t);
+    note.records_removed(&[1], &t);
+    assert!(matches!(note.mode, Mode::List) && !note.keyboard.visible, "its record is gone");
+    let mut subset = View::new(&t, screen, &state, empty, Some(vec![0, 1, 3]), None, &[], false);
+    subset.records_removed(&removed, &t);
+    assert_eq!(subset.ids, vec![0, 2]);
+}
+#[test]
+fn a_held_tap_on_a_notes_row_is_dropped_when_the_rows_reorder_under_it() {
+    let t = Theme::for_dpi(300);
+    let empty_map = PageMap::default();
+    let empty = PageNumbering { map: &empty_map, mode: PageNumbers::Screen };
+    // Still locating: saved order. Resolved: "b" comes first.
+    let mut state = State { resolving: true, ..ready(&["a", "b"]) };
+    let mut view = View::new(&t, Rect::new(0, 0, 1072, 1448), &state, empty, None, None, &[], false);
+    let p = view.list.row_rect(0).center();
+    let held = |view: &mut View, state: &State| {
+        view.gesture(&Gesture::Down(p), state, empty, &t);
+        view.refresh_keep(state, empty);
+        view.gesture(&Gesture::Tap(p), state, empty, &t);
+        let opened = matches!(view.mode, Mode::Detail(_));
+        view.mode = Mode::List;
+        opened
+    };
+    assert!(held(&mut view, &state), "an unchanged refresh keeps the tap");
+    state.resolving = false;
+    state.resolved =
+        [(1, 2), (0, 5)].into_iter().map(|(index, page)| Resolved { index, page: Some(page), last: page }).collect();
+    view.gesture(&Gesture::Down(p), &state, empty, &t);
+    view.refresh_keep(&state, empty);
+    assert_eq!(view.ids, vec![1, 0]);
+    view.gesture(&Gesture::Tap(p), &state, empty, &t);
+    assert!(matches!(view.mode, Mode::List), "no entry opens");
 }
 #[test]
 fn a_new_note_saves_with_its_highlight_and_waits_while_a_save_runs() {

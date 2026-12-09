@@ -48,6 +48,10 @@ pub(super) struct State {
     /// records, from the last resolution (`Reply::Resolved::painted`).
     pub painted: u64,
     pub resolved: Vec<Resolved>,
+    /// Indices the last applied resolution removed (lost bulk-imported
+    /// bookmarks), numbered before the removal; the reader takes them to
+    /// remap the open Notes view (`View::records_removed`).
+    pub removed: Vec<usize>,
     pub ready: bool,
     pub resolving: bool,
     pub paint_pending: bool,

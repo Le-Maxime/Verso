@@ -121,8 +121,10 @@ impl View {
                     self.pager.on_swipe(*dir);
                 }
                 self.list.page = self.pager.page;
-                if let Some(ListEvent::Tapped(i)) = self.list.on_gesture(g) {
-                    self.detail(self.ids[i]);
+                if let Some(ListEvent::Tapped(i)) = self.list.on_gesture(g)
+                    && let Some(&index) = self.ids.get(i)
+                {
+                    self.detail(index);
                 }
             }
             &Mode::Detail(i) => {

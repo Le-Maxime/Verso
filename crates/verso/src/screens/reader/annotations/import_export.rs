@@ -66,6 +66,7 @@ impl State {
             .collect();
         changed |= !lost.is_empty();
         self.remove_resolved(&lost);
+        self.removed.extend(lost);
         if changed {
             self.save();
             self.quiet = true;

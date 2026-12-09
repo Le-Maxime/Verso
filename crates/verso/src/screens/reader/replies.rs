@@ -17,6 +17,7 @@ impl Reader {
                 };
                 let bookmarked = self.page_bookmarked();
                 if current && self.annotations.receive(reply) {
+                    let removed = std::mem::take(&mut self.annotations.removed);
                     if !preview {
                         // Pages painted under another revision are rendered
                         // again only where highlights were or now are; the
@@ -43,6 +44,7 @@ impl Reader {
                     }
                     if let Overlay::Highlights(view) = &mut self.overlay {
                         let numbering = PageNumbering { map: &self.page_map, mode: self.settings.page_numbers() };
+                        view.records_removed(&removed, cx.theme);
                         view.refresh_keep(&self.annotations, numbering);
                     }
                     self.redraw_for_annotations(bookmarked, cx);
