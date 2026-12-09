@@ -107,6 +107,60 @@ pub(super) fn footnote_checks(engine: &CreEngine, layout: &Layout) {
     assert!(!notes["2"].contains(">2<") && !notes["1"].contains("back") && !notes["1"].contains("<h"));
 }
 
+/// A long-press's lookup context: clusters in scripts written without spaces
+/// (Thai marks stay with their base, furigana are left out, ruby boxes are
+/// crossed), words of the same clause otherwise, and a drag from a cluster.
+pub(super) fn lookup_context_checks(engine: &CreEngine, layout: &Layout) {
+    use crate::geom::Point;
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/lookup.epub");
+    let mut doc = engine.open(&path, layout, None).unwrap();
+    let mut taps = std::collections::BTreeMap::new();
+    for y in (40..760).step_by(6) {
+        for x in (40..560).step_by(6) {
+            let p = Point::new(x, y);
+            if let Some(s) = doc.select(0, &SelectionQuery::Word(p)).unwrap() {
+                taps.entry(s.text.clone()).or_insert((p, s));
+            }
+        }
+    }
+    // Each unit's range selects its text, and only a long-press has a context.
+    for (_, selected) in taps.values() {
+        let context = selected.context.as_ref().expect("a long-press has a context");
+        assert_eq!(context.units[context.anchor].range, selected.range);
+        for unit in &context.units {
+            let shown = doc.select(0, &SelectionQuery::Range(unit.range.clone())).unwrap().unwrap();
+            assert_eq!(shown.text, context.text[unit.span.clone()]);
+            assert!(shown.context.is_none());
+        }
+    }
+    let context = |text: &str| {
+        let c = taps.get(text).unwrap_or_else(|| panic!("missing {text:?}; got {:?}", taps.keys())).1.context.clone();
+        let c = c.unwrap();
+        let units: Vec<_> = c.units.iter().map(|u| c.text[u.span.clone()].to_string()).collect();
+        (units, c.anchor)
+    };
+    let units = |s: &str| s.split(' ').map(str::to_string).collect::<Vec<_>>();
+    // Chinese: one character, 3 before and up to 11 after, within the sentence.
+    assert_eq!(context("学"), (units("们 今 天 学 习 中 文"), 3));
+    assert_eq!(context("他"), (units("他 是 好 人"), 0));
+    // Thai: vowel and tone marks stay with their consonant (ดื่, น้ำ).
+    assert_eq!(context("น้ำ"), (units("น ดื่ ม น้ำ เ ย็ น"), 3));
+    // Ruby: furigana are never selected or collected, and the context runs
+    // from the ruby bases into the text after them.
+    assert!(taps.keys().all(|t| !t.contains(['か', 'ん', 'じ'])), "{:?}", taps.keys());
+    assert_eq!(context("を"), (units("漢 字 を 書 く"), 2));
+    // Words: 1 before and 3 after, stopping at clause punctuation.
+    assert_eq!(context("give"), (units("to give up on the"), 1));
+    assert_eq!(context("plan"), (units("the plan"), 1));
+    assert_eq!(context("in"), (units("in spite of everything"), 0));
+    // A drag starts from the selected character, not the run of text around it.
+    let (_, learn) = &taps["学"];
+    let (to, _) = &taps["文"];
+    let dragged = doc.select(0, &SelectionQuery::Extend { anchor: learn.range.clone(), focus: *to }).unwrap().unwrap();
+    assert!(dragged.context.is_none());
+    assert_eq!(doc.select(0, &SelectionQuery::Range(dragged.range)).unwrap().unwrap().text, "学习中文");
+}
+
 pub(super) fn selection_checks(engine: &CreEngine, layout: &Layout) {
     use crate::geom::Point;
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/selection.epub");

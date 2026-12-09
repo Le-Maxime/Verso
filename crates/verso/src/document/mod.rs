@@ -299,6 +299,30 @@ pub struct Selection {
     /// were laid out right to left: each handle sits on its endpoint's logical edge.
     pub start_rtl: bool,
     pub end_rtl: bool,
+    /// What a long-press ([`SelectionQuery::Word`]) found around the selected
+    /// unit, for dictionary lookup to find a longer match; `None` for other
+    /// queries and documents without it.
+    pub context: Option<LookupContext>,
+}
+
+/// The units around a long-pressed word, in reading order within its
+/// paragraph: grapheme clusters in scripts written without spaces (Chinese,
+/// Japanese, Thai, Lao, Khmer, Burmese), where the selection is one cluster,
+/// and words in the same clause otherwise. Furigana are left out.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LookupContext {
+    /// The units' text: words joined by one space, clusters joined directly.
+    pub text: String,
+    pub units: Vec<ContextUnit>,
+    /// The selected unit's index.
+    pub anchor: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ContextUnit {
+    /// Its bytes in [`LookupContext::text`].
+    pub span: std::ops::Range<usize>,
+    pub range: TextRange,
 }
 
 /// The text under a highlight rectangle, for placing underlines and

@@ -1083,6 +1083,7 @@ impl Document for PdfDocument {
             end_visible: true,
             start_rtl: false,
             end_rtl: false,
+            context: None,
         }))
     }
 

@@ -18,7 +18,7 @@ use layout_checks::{
     alignment_checks, page_map_checks, partial_layout_checks, position_checks, preview_protocol_checks,
 };
 use rtl_checks::rtl_checks;
-use search_checks::{footnote_checks, search_checks, selection_checks};
+use search_checks::{footnote_checks, lookup_context_checks, search_checks, selection_checks};
 
 #[test]
 fn effective_shaping_promotes_only_scripts_that_need_contextual_shaping() {
@@ -364,6 +364,7 @@ fn opens_draws_and_relays_out_a_book() {
     assert_eq!(reopened.text_offset(), Some(0));
     drop(reopened);
     selection_checks(&engine, &layout);
+    lookup_context_checks(&engine, &layout);
     search_checks(&engine, &layout);
     footnote_checks(&engine, &layout);
     missing_mimetype_checks(&engine, &layout, &book, pages);

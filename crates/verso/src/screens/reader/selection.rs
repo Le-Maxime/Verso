@@ -324,6 +324,7 @@ mod tests {
             end_visible: true,
             start_rtl: false,
             end_rtl: false,
+            context: None,
         }
     }
     fn next(commands: &std::sync::mpsc::Receiver<Command>) -> (SelectionRequest, SelectionQuery) {

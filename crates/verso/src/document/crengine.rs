@@ -650,6 +650,7 @@ impl Document for CreDocument {
             start_rtl: endpoints & 4 != 0,
             end_rtl: endpoints & 8 != 0,
             rects,
+            context: if mode == 0 { self.selection_context()? } else { None },
         }))
     }
 
@@ -1234,6 +1235,35 @@ impl CreDocument {
         }
         let rects = self.selection_rects().ok()?;
         Some((rects, if lined { self.selection_lines() } else { Vec::new() }))
+    }
+
+    /// The lookup context of the last word select.
+    fn selection_context(&self) -> Result<Option<super::LookupContext>> {
+        let (mut anchor, mut spaced) = (0, 0);
+        let n = unsafe { sys::verso_cre_selection_context(self.raw, &mut anchor, &mut spaced) };
+        anyhow::ensure!((0..=64).contains(&n) && (0..n.max(1)).contains(&anchor), "invalid lookup context");
+        if n == 0 {
+            return Ok(None);
+        }
+        let mut text = String::new();
+        let mut units = Vec::with_capacity(n as usize);
+        for i in 0..n {
+            let field =
+                |field| read_string(|buf, len| unsafe { sys::verso_cre_selection_unit(self.raw, i, field, buf, len) });
+            if i > 0 && spaced != 0 {
+                text.push(' ');
+            }
+            let start = text.len();
+            text.push_str(&field(sys::VERSO_CRE_SELECTION_TEXT)?);
+            units.push(super::ContextUnit {
+                span: start..text.len(),
+                range: TextRange {
+                    start: Position(field(sys::VERSO_CRE_SELECTION_START)?),
+                    end: Position(field(sys::VERSO_CRE_SELECTION_END)?),
+                },
+            });
+        }
+        Ok(Some(super::LookupContext { text, units, anchor: anchor as usize }))
     }
 
     /// The screen rectangles of the last select or annotation geometry.

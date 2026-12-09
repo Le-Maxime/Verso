@@ -49,8 +49,9 @@ typedef struct VersoCrePageInfo {
     int image_rects;
 } VersoCrePageInfo;
 
-/* Resolve a word (0), extend geometry (1), extract a full range and clipped
- * geometry (2), or geometry only (3).
+/* Resolve a word (0; a grapheme cluster in scripts written without spaces),
+ * extend geometry (1; to the word or cluster at the point), extract a full
+ * range and clipped geometry (2), or geometry only (3).
  * Explicitly visits page, even after speculative rendering. Stores a snapshot
  * until the next call. Returns 1 for a selection, 0 for no text, -1 on error. */
 int verso_cre_select(VersoCreDoc *doc, int page, int mode, int x, int y,
@@ -66,6 +67,19 @@ enum {
  * 3=endpoint bits (start visible=1, end visible=2, start character laid out
  * right to left=4, end's last character right to left=8), 4=start page. */
 int verso_cre_selection_text(VersoCreDoc *doc, int field, char *buf, int len);
+/* A word select's (0) lookup context: the selected unit and those beside it
+ * in its paragraph, in reading order. Units are grapheme clusters in scripts
+ * written without spaces (Han, kana, Thai, Lao, Khmer, Myanmar), where the
+ * select takes one cluster, up to 3 before and 11 after, stopping at
+ * anything but such letters; otherwise words, up to 1 before and 3 after in
+ * the same clause (only spaces between them), at most 96 bytes with one
+ * space between words. Crosses inline ruby and leaves out furigana. Returns
+ * the unit count (0 after other selects), and sets anchor to the selected
+ * unit's index and spaced to 1 for words. */
+int verso_cre_selection_context(VersoCreDoc *doc, int *anchor, int *spaced);
+/* A context unit's field: 0=start, 1=exclusive end, 2=text (soft hyphens
+ * removed), like verso_cre_selection_text. */
+int verso_cre_selection_unit(VersoCreDoc *doc, int index, int field, char *buf, int len);
 /* Returns total count, copies at most capacity screen rectangles. */
 int verso_cre_selection_rects(VersoCreDoc *doc, VersoCreRect *rects, int capacity);
 /* The text line each selection rectangle covers, for underlines and

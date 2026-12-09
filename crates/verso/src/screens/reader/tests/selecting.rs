@@ -26,6 +26,7 @@ fn extension_bar_never_takes_a_selection_handle_or_a_drag_through_its_strip() {
         end_visible: true,
         start_rtl: false,
         end_rtl: false,
+        context: None,
     });
     r.selection.extend();
     r.extension = Some(annotations::ExtendBar::new(&theme, r.screen));
@@ -74,6 +75,7 @@ fn the_dictionary_card_acts_on_the_book_selection_and_yields_handles_beside_it()
             end_visible: true,
             start_rtl: false,
             end_rtl: false,
+            context: None,
         });
         test_cx(&theme, |cx| r.lookup("word", Tab::Dictionary, cx));
         let Overlay::Lookup(lookup) = &r.overlay else { panic!("no lookup") };
@@ -199,6 +201,7 @@ fn a_long_press_stays_offline_and_sleeping_or_closing_drops_online_lookups() {
         end_visible: true,
         start_rtl: false,
         end_rtl: false,
+        context: None,
     };
     let long = Selection { text: "字".repeat(LONGEST_WORD + 1), ..word.clone() };
     let settings = Settings { translate_language: Some("de".into()), ..r.store.settings() };
@@ -276,6 +279,7 @@ fn the_passage_bar_floats_beside_the_passage_and_yields_its_handles() {
             end_visible: true,
             start_rtl: false,
             end_rtl: false,
+            context: None,
         });
         test_cx(&theme, |cx| r.open_passage_actions(cx));
         let Overlay::SelectionActions(bar) = &r.overlay else { panic!("no passage bar") };
@@ -394,6 +398,7 @@ fn extending_hides_search_controls_offers_passage_actions_on_done_and_restores_t
         end_visible: true,
         start_rtl: false,
         end_rtl: false,
+        context: None,
     });
     r.selection.extend();
     r.extension = Some(annotations::ExtendBar::new(&theme, r.screen));
@@ -627,6 +632,7 @@ fn selection_composes_on_canvas_and_dismissal_or_sleep_restores_cached_pixels() 
             end_visible: true,
             start_rtl: false,
             end_rtl: false,
+            context: None,
         });
         let info =
             DeviceInfo { name: "test".into(), width: 600, height: 800, dpi: 150, color: crate::gfx::ColorMode::Gray8 };
@@ -688,6 +694,7 @@ fn a_style_picked_in_the_details_is_saved_remembered_and_used_by_the_next_highli
         end_visible: true,
         start_rtl: false,
         end_rtl: false,
+        context: None,
     });
     let next = r.draft(r.store.settings().highlight).unwrap();
     assert_eq!((next.style, next.color), (Style::Underline, Color::Yellow));
