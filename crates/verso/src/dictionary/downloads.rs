@@ -660,7 +660,16 @@ impl Downloads {
                 Ok(_) => *jobs = Some(tx),
                 Err(e) => {
                     log::error!("starting dictionary downloads: {e}");
-                    return;
+                    // Undo what asking for the job set, or it would block
+                    // every later try this session.
+                    drop(jobs);
+                    let mut state = self.lock();
+                    match &job {
+                        Job::Catalog => state.status.fetching = false,
+                        _ => state.status.queued.retain(|q| q != &job),
+                    }
+                    state.status.revision += 1;
+                    return self.wake(state);
                 }
             }
         }

@@ -43,6 +43,8 @@ pub const MAX_WORD_BYTES: usize = 128;
 pub const MAX_LEMMAS: usize = 32;
 /// The longest lemma a pack stores.
 pub const MAX_LEMMA_BYTES: usize = 512;
+/// The largest metadata section, in bytes.
+pub const MAX_META: usize = 4096;
 
 /// How a form's lemmas are stored in the values section.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -233,6 +235,9 @@ impl Pack {
             *range = (start as usize, end as usize);
         }
         let (start, end) = ranges[0];
+        // Real meta is four short lines; a huge section would only grow into
+        // a much bigger list of owned pairs.
+        ensure!(end - start <= MAX_META, "Word-form pack metadata is too large");
         let meta = std::str::from_utf8(&data[start..end])
             .context("Invalid word-form pack metadata")?
             .lines()

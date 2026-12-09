@@ -18,6 +18,17 @@ use std::{
     path::{Path, PathBuf},
 };
 const MAX_WORD_BYTES: usize = 4096;
+/// The most a compressed `.idx.gz` or `.syn.dz` may expand, as a multiple
+/// of its size. Real ones expand two to four times; the `.ifo` counts can't
+/// bound a gzip bomb, since the same file claims them. Small files may
+/// expand more (repetitive headwords), up to [`MIN_SOURCE_LIMIT`].
+const MAX_EXPANSION: u64 = 64;
+const MIN_SOURCE_LIMIT: u64 = 64 * 1024 * 1024;
+/// How many bytes of source records `path` may yield before the build stops.
+fn source_limit(path: &Path, compressed: bool) -> Result<u64> {
+    let len = fs::metadata(path)?.len();
+    Ok(if compressed { len.saturating_mul(MAX_EXPANSION).max(MIN_SOURCE_LIMIT) } else { len })
+}
 /// Bucket counts are powers of two between these: about two words a
 /// bucket, so a lookup reads two or three records instead of a chain of
 /// hundreds spread over the file.
@@ -537,6 +548,7 @@ impl Index {
                 created_refs = true;
                 SynRefs::Disk(BufWriter::with_capacity(65536, File::create(&refs_path)?))
             };
+            let limit = source_limit(&idx, compressed)?.min(info.index_size);
             let source = File::open(&idx)?;
             let input: Box<dyn Read> = if compressed { Box::new(GzDecoder::new(source)) } else { Box::new(source) };
             let mut input = BufReader::with_capacity(65536, input);
@@ -563,6 +575,11 @@ impl Index {
                 }
                 bytes += word.len() as u64 + 1 + if info.wide { 12 } else { 8 };
                 count += 1;
+                ensure!(
+                    bytes <= limit,
+                    "{}: index larger than .ifo's idxfilesize or a plausible expansion",
+                    idx.display()
+                );
             }
             ensure!(
                 count == info.count && bytes == info.index_size,
@@ -585,6 +602,7 @@ impl Index {
             if let Some(mut lookup) = syn_lookup {
                 let (syn, compressed) = syn.as_ref().context("Missing synonym file")?;
                 // Read once, in order, so a `.syn.dz` streams through the decoder.
+                let limit = source_limit(syn, *compressed)?;
                 let source = File::open(syn)?;
                 let input: Box<dyn Read> =
                     if *compressed { Box::new(GzDecoder::new(source)) } else { Box::new(source) };
@@ -614,6 +632,7 @@ impl Index {
                     }
                     bytes += word.len() as u64 + 5;
                     count += 1;
+                    ensure!(bytes <= limit, "{}: synonyms expand past a plausible size", syn.display());
                 }
                 ensure!(
                     count == info.syn_count,
@@ -838,6 +857,21 @@ mod tests {
             .set_modified(later)
             .unwrap();
         assert!(!Index::prepared(&ifo, &cache), "a changed .syn.dz rebuilds");
+    }
+
+    #[test]
+    fn a_build_stops_once_the_index_outgrows_its_claimed_size() {
+        // A gzip bomb's .ifo can claim any wordcount; the build must stop at
+        // idxfilesize (or the expansion cap) instead of writing on.
+        let dir = tempfile::tempdir().unwrap();
+        let words: Vec<_> = (0..64).map(|i| (format!("w{i:02}"), "x")).collect();
+        let words: Vec<_> = words.iter().map(|(w, d)| (w.as_str(), *d)).collect();
+        let (ifo, mut info, data_len) = write_fixture(dir.path(), &words, &[], false);
+        info.count = u32::MAX;
+        info.index_size /= 2;
+        let cache = dir.path().join("cache");
+        let error = Index::open(&ifo, &cache, &info, || Ok(data_len), &|| true, &|| {}).err().unwrap();
+        assert!(format!("{error:#}").contains("larger than .ifo's idxfilesize"), "{error:#}");
     }
 
     #[test]

@@ -3,6 +3,13 @@ use super::{Block, BlockKind, markup};
 use anyhow::{Context, Result, ensure};
 use std::borrow::Cow;
 
+/// The most blocks one lookup shows. Gaps and short fields cost a block each
+/// but almost no text, so the text limit alone would let a crafted entry
+/// (`ma\0` repeated) become hundreds of thousands of blocks.
+pub const MAX_BLOCKS: usize = 8192;
+
+/// Formats one entry's fields. It stops after one block past
+/// [`MAX_BLOCKS`], so the caller can tell that some were dropped.
 pub fn definition(mut data: &[u8], sequence: &str) -> Result<Vec<Block>> {
     let mut output = Vec::new();
     let mut first_k = true;
@@ -40,6 +47,11 @@ pub fn definition(mut data: &[u8], sequence: &str) -> Result<Vec<Block>> {
                 output.push(Block { kind: BlockKind::Gap, ..Block::plain("") });
             }
             output.extend(blocks);
+            if output.len() > MAX_BLOCKS {
+                output.truncate(MAX_BLOCKS + 1);
+                markup::normalize(&mut output);
+                return Ok(output);
+            }
         }
     }
     ensure!(data.is_empty(), "Trailing definition data");

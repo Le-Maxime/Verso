@@ -168,6 +168,7 @@ impl Probe {
         const NOTICE: &str = "[Further entries omitted]";
         let mut output = Vec::new();
         let mut bytes = 0;
+        let mut shown = 0;
         let mut omitted = false;
         for (word, offset, size) in entries {
             let data = definitions.read(offset, size)?;
@@ -176,6 +177,12 @@ impl Probe {
             // that notice, never exceeds the cap. Clip on a character boundary.
             let mut keep = blocks.len();
             for (i, block) in blocks.iter_mut().enumerate() {
+                if shown == text::MAX_BLOCKS {
+                    omitted = true;
+                    keep = i;
+                    break;
+                }
+                shown += 1;
                 let available = (LIMIT - NOTICE.len()).saturating_sub(bytes);
                 if block.text.len() > available {
                     block.truncate(available);

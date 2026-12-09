@@ -924,6 +924,14 @@ fn combined_output_is_capped_on_utf8_boundaries_with_an_omission_notice() -> Res
     let clipped = f.backend()?.lookup("word")?;
     let texts: Vec<_> = clipped[1].blocks.iter().map(|b| (b.kind, b.text.as_str())).collect();
     assert_eq!(texts, [(BlockKind::Text, "a"), (BlockKind::Text, "[Further entries omitted]")]);
+    // Many tiny blocks hit the block cap long before the text cap.
+    let f = Fixture::new();
+    let tiny = "<p>a</p>".repeat(super::text::MAX_BLOCKS);
+    f.install_words(false, false, &[("word", tiny.as_str()); 2])?;
+    let capped = f.backend()?.lookup("word")?;
+    let count: usize = capped.iter().map(|e| e.blocks.len()).sum();
+    assert!(count <= super::text::MAX_BLOCKS + 1, "{count} blocks");
+    assert_eq!(capped.last().unwrap().blocks.last().unwrap().text, "[Further entries omitted]");
     for b in blocks {
         for s in &b.spans {
             assert!(s.start < s.end && s.end as usize <= b.text.len());

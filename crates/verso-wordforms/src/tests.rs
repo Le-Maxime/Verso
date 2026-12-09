@@ -1,4 +1,6 @@
-use super::{Encoding, MAGIC, Pack, VERSION, fold, fold_into, is_word, opencorpora::Dictionary, write::Writer};
+use super::{
+    Encoding, MAGIC, MAX_META, Pack, VERSION, fold, fold_into, is_word, opencorpora::Dictionary, write::Writer,
+};
 use anyhow::Result;
 
 const FIXTURE: &str = include_str!("../testdata/opencorpora.xml");
@@ -139,6 +141,12 @@ fn bad_magic_version_or_sections_are_rejected() -> Result<()> {
     assert!(refuse(bytes, "an unknown encoding").contains("encoding"));
     refuse(good[..40].to_vec(), "a truncated header");
     refuse(good[..good.len() - 1].to_vec(), "a truncated map");
+    // Metadata past the cap, in bounds: refused before it is collected.
+    let mut bytes = good.clone();
+    bytes[16..24].copy_from_slice(&(good.len() as u64).to_le_bytes());
+    bytes[24..32].copy_from_slice(&(MAX_META as u64 + 2).to_le_bytes());
+    bytes.extend("\t\n".repeat(MAX_META / 2 + 1).bytes());
+    assert!(refuse(bytes, "oversized metadata").contains("metadata is too large"));
     assert_eq!(&good[..8], MAGIC);
 
     // A values section cut to nothing: opening works, lookups report corruption.

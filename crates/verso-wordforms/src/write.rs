@@ -37,6 +37,7 @@ impl Writer {
             ensure!(![key, value].iter().any(|s| s.contains(['\t', '\n', '\r'])), "Invalid pack metadata {key}");
             text.push_str(&format!("{key}\t{value}\n"));
         }
+        ensure!(text.len() <= crate::MAX_META, "Pack metadata is over {} bytes", crate::MAX_META);
         Ok(Self {
             encoding,
             meta: text.into_bytes(),
