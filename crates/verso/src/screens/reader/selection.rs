@@ -23,6 +23,9 @@ pub(super) struct SelectionState {
     moved: bool,
     offset: Point,
     released: bool,
+    /// The `Geometry` request that resizes a long-pressed word to a
+    /// dictionary match (`fit`): its reply keeps the text and context.
+    fitting: Option<u64>,
 }
 
 impl SelectionState {
@@ -73,6 +76,33 @@ impl SelectionState {
             self.needs_quote = false;
             self.request(context, SelectionQuery::Range(range), worker);
         }
+    }
+    /// Resizes a long-pressed word's selection to `units` of its lookup
+    /// context, the span the dictionary shown matched: the range and text at
+    /// once, the rectangles when the engine replies. Not while a request is
+    /// in flight or a touch holds the selection; true when it asked.
+    pub fn fit(&mut self, units: std::ops::Range<usize>, context: SelectionRequest, worker: &Worker) -> bool {
+        if self.busy() || self.captured || self.extending {
+            return false;
+        }
+        let Some(selection) = &mut self.selected else { return false };
+        let Some(lookup) = &selection.context else { return false };
+        let (Some(first), Some(last)) =
+            (lookup.units.get(units.start), units.end.checked_sub(1).and_then(|i| lookup.units.get(i)))
+        else {
+            return false;
+        };
+        let range = TextRange { start: first.range.start.clone(), end: last.range.end.clone() };
+        if range == selection.range {
+            return false;
+        }
+        let Some(text) = lookup.text.get(first.span.start..last.span.end) else { return false };
+        selection.text = text.to_owned();
+        selection.range = range.clone();
+        self.anchor = Some(range.clone());
+        self.request(context, SelectionQuery::Geometry(range), worker);
+        self.fitting = self.pending.map(|p| p.id);
+        true
     }
     pub fn extend(&mut self) {
         self.extending = true;
@@ -263,6 +293,12 @@ impl SelectionState {
         self.pending = None;
         match result {
             Ok(Some(mut selection)) => {
+                if self.fitting.take() == Some(request.id)
+                    && let Some(previous) = self.selected.take()
+                {
+                    selection.text = previous.text;
+                    selection.context = previous.context;
+                }
                 if selection.text.is_empty() {
                     selection.text = self.selected.as_ref().map(|s| s.text.clone()).unwrap_or_default();
                 }

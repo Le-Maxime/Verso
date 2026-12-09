@@ -597,6 +597,13 @@ books reopen instantly.
 - **Single word:** long-press a word and lift your finger to open the
   dictionary card. The card also has *Highlight*, *Note*, *Search* and
   *Extend*.
+- **Longer matches:** when a dictionary has a phrase that starts with the
+  word you pressed, such as *in spite of*, the card shows the phrase and the
+  selection grows to cover it. In Chinese, Japanese, Thai and other languages
+  written without spaces, a long-press selects one character, and the card
+  shows the longest dictionary word around it. Each dictionary can match a
+  different length, so the selection follows the dictionary you pick. Words
+  you tap inside a definition are looked up the same way.
 - **Passage:** long-press and drag across the text, or adjust the handles after
   you lift your finger, to open the floating bar: **Highlight**, **Note**,
   **Search**, **Dict**, **Wiki**, **Translate** and **Extend**. To select

@@ -29,7 +29,7 @@ pub use tabs::{Languages, Tab, Tabs};
 
 use crate::{
     dictionary::{
-        Block, BlockKind, Dictionary, Source, Style,
+        Block, BlockKind, ContextWindow, Dictionary, Source, Style,
         languages::{Script, language_name, word_script},
         sets::Set,
         worker::{Match, State, Worker},
@@ -82,9 +82,11 @@ pub struct Lookup {
     active_set: String,
     /// Whether `active_set` came from a worker reply rather than the placeholder.
     set_known: bool,
-    /// The last submitted query, shown as the card's title. The field may
-    /// have been edited since.
+    /// The last submitted query. The field may have been edited since.
     query: String,
+    /// The units around `query` when it is a long-pressed word, or one tapped
+    /// in a definition, for a longer dictionary match (`shown_query`).
+    context: Option<ContextWindow>,
     pending: bool,
     complete: bool,
     /// The dictionaries were asked for `query`: only once their tab shows.
@@ -221,6 +223,7 @@ impl Lookup {
             active_set: crate::dictionary::sets::DEFAULT.into(),
             set_known: false,
             query: query.into(),
+            context: None,
             pending: true,
             complete: false,
             asked,
@@ -286,6 +289,38 @@ impl Lookup {
         lookup.place(t);
         lookup
     }
+    /// Looks the word up in `context`, the units around it, so each
+    /// dictionary can match a longer span (`with_context(None)` changes
+    /// nothing).
+    pub fn with_context(mut self, context: Option<ContextWindow>) -> Self {
+        if context.is_some() {
+            self.context = context;
+            if self.asked {
+                self.repeat(false);
+            }
+        }
+        self
+    }
+    /// The match the Dictionary tab shows.
+    fn shown_match(&self) -> Option<&Match> {
+        self.matches.iter().find(|m| Some(&m.dictionary) == self.selected.as_ref())
+    }
+    /// What the card is about, shown as its title and asked of the online
+    /// tabs, Search and Highlight: the query, or the longer or shorter span
+    /// of its context the shown dictionary matched.
+    pub(crate) fn shown_query(&self) -> &str {
+        self.shown_match().map_or(&self.query, |m| &m.query)
+    }
+    /// The context units the book's selection should cover for the shown
+    /// match: `None` when it should stay as it is (no context, deeper in a
+    /// chain, or no match known yet). Without a match it is the word alone.
+    pub fn book_units(&self) -> Option<std::ops::Range<usize>> {
+        let context = self.context.as_ref().filter(|_| self.history.is_empty())?;
+        if !self.complete && self.shown_match().is_none() {
+            return None;
+        }
+        Some(self.shown_match().and_then(|m| m.units.clone()).unwrap_or(context.anchor..context.anchor + 1))
+    }
     /// Opens expanded, as ⤢ last left the card.
     pub fn expanded(mut self, t: &Theme) -> Self {
         self.expanded = true;
@@ -328,6 +363,16 @@ impl Lookup {
     #[cfg(test)]
     pub(crate) fn tab(&self) -> Tab {
         self.tabs.current()
+    }
+    /// The search for the query finished.
+    #[cfg(test)]
+    pub(crate) fn searched(&self) -> bool {
+        self.complete
+    }
+    /// Shows the match of the `index`th dictionary, as the picker does.
+    #[cfg(test)]
+    pub(crate) fn show_match(&mut self, index: usize) {
+        self.choose(index);
     }
     /// The middle of a tab.
     #[cfg(test)]

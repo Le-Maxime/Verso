@@ -18,6 +18,9 @@ pub struct StyledWordHit {
     /// Where it is drawn, one rectangle per visual line, for invert feedback.
     pub rects: Vec<Rect>,
     pub is_link: bool,
+    /// The clusters or words around a plain word, for a longer dictionary
+    /// match (as a long-press in the book collects them); none for a link.
+    pub context: Option<crate::dictionary::ContextWindow>,
 }
 
 impl TextRenderer {
@@ -83,10 +86,10 @@ impl TextRenderer {
             pick_glyph(&run, lx - paragraph.indent, slop).map(|byte| start + byte)
         });
         pagination.layouts.push_back((index, buffer));
-        let (bytes, is_link) = token_at(paragraph, at?)?;
+        let (bytes, is_link, context) = token_at(paragraph, at?)?;
         let query = paragraph.text[bytes.clone()].split_whitespace().collect::<Vec<_>>().join(" ");
         let rects = self.token_rects(pagination, page, rect, block, bytes);
-        Some(StyledWordHit { query, rects, is_link })
+        Some(StyledWordHit { query, rects, is_link, context })
     }
 
     /// Screen rectangles of `bytes` in block `block` on a page, one per
@@ -191,16 +194,20 @@ fn is_joiner(cluster: &str) -> bool {
 
 /// What a touch at byte `at` of `paragraph` looks up: the whole contiguous
 /// underlined reference around it, or else the word around it, either
-/// trimmed to start and end with a word character. Phonetic text stops a
-/// word, and a token must contain a letter.
-fn token_at(paragraph: &StyledParagraph, at: usize) -> Option<(Range<usize>, bool)> {
+/// trimmed to start and end with a word character, or one grapheme cluster
+/// in a script written without spaces. Phonetic text stops a word, and a
+/// token must contain a letter. A plain word comes with its context.
+fn token_at(
+    paragraph: &StyledParagraph,
+    at: usize,
+) -> Option<(Range<usize>, bool, Option<crate::dictionary::ContextWindow>)> {
     let spans = &paragraph.spans;
     let style = |s: &StyledSpan, flag| s.style.contains(flag);
     let found = spans.iter().position(|s| s.bytes.contains(&at));
     if found.is_some_and(|i| style(&spans[i], SpanStyle::PHONETIC)) {
         return None;
     }
-    let (range, is_link) = if let Some(i) = found.filter(|&i| style(&spans[i], SpanStyle::UNDERLINE)) {
+    let (range, is_link, context) = if let Some(i) = found.filter(|&i| style(&spans[i], SpanStyle::UNDERLINE)) {
         let (mut first, mut last) = (i, i);
         while first > 0
             && spans[first - 1].bytes.end == spans[first].bytes.start
@@ -218,17 +225,125 @@ fn token_at(paragraph: &StyledParagraph, at: usize) -> Option<(Range<usize>, boo
         let clusters: Vec<_> = paragraph.text[link.clone()].grapheme_indices(true).collect();
         let first = clusters.iter().position(|(_, c)| is_word(c))?;
         let last = clusters.iter().rposition(|(_, c)| is_word(c))?;
-        (link.start + clusters[first].0..link.start + clusters[last].0 + clusters[last].1.len(), true)
+        (link.start + clusters[first].0..link.start + clusters[last].0 + clusters[last].1.len(), true, None)
     } else {
         // Plain text runs between links and phonetic spans.
         let special = |s: &&StyledSpan| style(s, SpanStyle::UNDERLINE) || style(s, SpanStyle::PHONETIC);
         let lo = spans.iter().filter(special).map(|s| s.bytes.end).filter(|&end| end <= at).max().unwrap_or(0);
         let hi = spans.iter().filter(special).map(|s| s.bytes.start).find(|&start| start > at);
         let hi = hi.unwrap_or(paragraph.text.len());
-        let word = word_at(&paragraph.text[lo..hi], at - lo)?;
-        (lo + word.start..lo + word.end, false)
+        let (word, context) = unit_at(&paragraph.text[lo..hi], at - lo)?;
+        (lo + word.start..lo + word.end, false, context)
     };
-    paragraph.text[range.clone()].chars().any(char::is_alphabetic).then_some((range, is_link))
+    paragraph.text[range.clone()].chars().any(char::is_alphabetic).then_some((range, is_link, context))
+}
+
+/// How far a context reaches, as a long-press in the book's does
+/// (`verso_cre.cpp`): clusters, or words in the same clause, within so many bytes.
+const CLUSTERS_BEFORE: usize = 3;
+const CLUSTERS_AFTER: usize = 11;
+const WORDS_BEFORE: usize = 1;
+const WORDS_AFTER: usize = 3;
+const WORD_BYTES: usize = 96;
+
+/// A letter of a script written without spaces between words (Han, kana,
+/// Thai, Lao, Myanmar, Khmer), where a touch takes one grapheme cluster:
+/// the ranges `no_space_letter` in `verso_cre.cpp` uses.
+fn unspaced(cluster: &str) -> bool {
+    cluster.chars().next().is_some_and(|c| {
+        c.is_alphabetic()
+            && matches!(c as u32, 0x3005 | 0x3040..=0x30ff | 0x3400..=0x9fff | 0xf900..=0xfaff | 0x20000..=0x3134f
+                | 0x0e00..=0x0eff | 0x1000..=0x109f | 0xa9e0..=0xa9ff | 0xaa60..=0xaa7f | 0x1780..=0x17ff | 0x19e0..=0x19ff)
+    })
+}
+
+/// The unit around byte `at` of `text` and its context: the grapheme
+/// cluster and up to 3 before and 11 after it in a script written without
+/// spaces, else the word (`word_at`) and up to 1 word before and 3 after,
+/// with only spaces between them. Units join directly or by one space, as
+/// in a long-press's `LookupContext`; a lone unit has no context.
+fn unit_at(text: &str, at: usize) -> Option<(Range<usize>, Option<crate::dictionary::ContextWindow>)> {
+    let cluster = cluster_at(text, at)?;
+    if unspaced(&text[cluster.clone()]) {
+        let before: Vec<_> = text[..cluster.start]
+            .grapheme_indices(true)
+            .rev()
+            .take_while(|(_, c)| unspaced(c))
+            .take(CLUSTERS_BEFORE)
+            .collect();
+        let first = before.last().map_or(cluster.start, |(i, _)| *i);
+        let mut units: Vec<Range<usize>> = before.iter().rev().map(|(i, c)| i - first..i + c.len() - first).collect();
+        let anchor = units.len();
+        units.push(cluster.start - first..cluster.end - first);
+        let after = text[cluster.end..].grapheme_indices(true).take_while(|(_, c)| unspaced(c)).take(CLUSTERS_AFTER);
+        units.extend(after.map(|(i, c)| cluster.end + i - first..cluster.end + i + c.len() - first));
+        let end = units.last().map_or(0, |u| u.end) + first;
+        let context = crate::dictionary::ContextWindow { text: text[first..end].to_owned(), units, anchor };
+        return Some((cluster, (context.units.len() > 1).then_some(context)));
+    }
+    let word = word_at(text, at)?;
+    // The word next to `word`, with only spaces between.
+    let next = |word: &Range<usize>, forward: bool| {
+        let gap = if forward { &text[word.end..] } else { &text[..word.start] };
+        let trimmed = if forward { gap.trim_start() } else { gap.trim_end() };
+        if trimmed.len() == gap.len() {
+            return None;
+        }
+        let near = if forward { word.end + gap.len() - trimmed.len() } else { trimmed.len().checked_sub(1)? };
+        word_at(text, near).filter(|w| !unspaced(&text[w.clone()]))
+    };
+    let mut words = std::collections::VecDeque::from([word.clone()]);
+    let mut bytes = word.len();
+    let mut add = |w: Range<usize>, front: bool, bytes: &mut usize| {
+        if *bytes + 1 + w.len() > WORD_BYTES {
+            return false;
+        }
+        *bytes += 1 + w.len();
+        if front {
+            words.push_front(w)
+        } else {
+            words.push_back(w)
+        }
+        true
+    };
+    let mut before = word.clone();
+    for _ in 0..WORDS_BEFORE {
+        match next(&before, false) {
+            Some(w) if add(w.clone(), true, &mut bytes) => before = w,
+            _ => break,
+        }
+    }
+    let mut after = word.clone();
+    for _ in 0..WORDS_AFTER {
+        match next(&after, true) {
+            Some(w) if add(w.clone(), false, &mut bytes) => after = w,
+            _ => break,
+        }
+    }
+    let anchor = words.iter().position(|w| *w == word)?;
+    let mut context = crate::dictionary::ContextWindow { anchor, ..Default::default() };
+    for w in &words {
+        if !context.text.is_empty() {
+            context.text.push(' ');
+        }
+        let start = context.text.len();
+        context.text.push_str(&text[w.clone()]);
+        context.units.push(start..context.text.len());
+    }
+    let context = (bytes <= WORD_BYTES && context.units.len() > 1).then_some(context);
+    Some((word, context))
+}
+
+/// The grapheme cluster holding byte `at` of `text`.
+fn cluster_at(text: &str, at: usize) -> Option<Range<usize>> {
+    let mut at = at.min(text.len().checked_sub(1)?);
+    while !text.is_char_boundary(at) {
+        at -= 1;
+    }
+    let mut cursor = GraphemeCursor::new(at, text.len(), true);
+    let start = if cursor.is_boundary(text, 0).ok()? { at } else { cursor.prev_boundary(text, 0).ok()?? };
+    let cluster = text[start..].graphemes(true).next()?;
+    Some(start..start + cluster.len())
 }
 
 /// The word around byte `at` of `text`: grapheme clusters starting with a
@@ -237,12 +352,7 @@ fn token_at(paragraph: &StyledParagraph, at: usize) -> Option<(Range<usize>, boo
 /// segments only the word and its neighbours: text cut at a cluster
 /// boundary segments the same on either side as the whole does.
 fn word_at(text: &str, at: usize) -> Option<Range<usize>> {
-    let mut at = at.min(text.len().checked_sub(1)?);
-    while !text.is_char_boundary(at) {
-        at -= 1;
-    }
-    let mut cursor = GraphemeCursor::new(at, text.len(), true);
-    let start = if cursor.is_boundary(text, 0).ok()? { at } else { cursor.prev_boundary(text, 0).ok()?? };
+    let start = cluster_at(text, at)?.start;
     let mut after = text[start..].grapheme_indices(true).map(|(i, c)| (start + i, c));
     let (_, cluster) = after.next()?;
     if !is_word(cluster) {
@@ -575,5 +685,41 @@ mod tests {
             renderer.hit_test_styled_page(&mut pages, 0, rect, point, SLOP).unwrap();
         }
         eprintln!("styled hit-test: {:?} each", start.elapsed() / 100);
+    }
+
+    #[test]
+    fn a_plain_word_or_unspaced_cluster_comes_with_the_units_around_it() {
+        let units = |text: &str, needle: &str, skip: usize| {
+            let (unit, context) = unit_at(text, text.find(needle).unwrap() + skip).unwrap();
+            let context = context.map(|c| {
+                let units: Vec<_> = c.units.iter().map(|u| c.text[u.clone()].to_owned()).collect();
+                (c.text, units, c.anchor)
+            });
+            (text[unit].to_owned(), context)
+        };
+        let owned = |units: &[&str]| units.iter().map(|u| u.to_string()).collect::<Vec<_>>();
+        // Chinese: the tapped character, 3 clusters before and 11 after, up to punctuation.
+        let (unit, context) = units("我想他是中国人民的朋友们和同事们吗？好", "国", 0);
+        assert_eq!(unit, "国");
+        let (text, clusters, anchor) = context.unwrap();
+        assert_eq!((text.as_str(), anchor), ("他是中国人民的朋友们和同事们吗", 3));
+        assert_eq!(clusters.len(), 15);
+        // Thai keeps combining marks in their cluster.
+        let (unit, context) = units("ดื่มน้ำเย็น", "่", 0);
+        assert_eq!(unit, "ดื่");
+        let (_, clusters, anchor) = context.unwrap();
+        assert_eq!((clusters, anchor), (owned(&["ดื่", "ม", "น้ำ", "เ", "ย็", "น"]), 0));
+        // Words: 1 before and 3 after, in the clause and joined by one space.
+        let (unit, context) = units("Well, in  spite of the rain, we went.", "spite", 2);
+        assert_eq!(unit, "spite");
+        let (text, words, anchor) = context.unwrap();
+        assert_eq!((text.as_str(), anchor), ("in spite of the rain", 1));
+        assert_eq!(words, owned(&["in", "spite", "of", "the", "rain"]));
+        let (_, context) = units("Well, in spite of", "Well", 0);
+        assert_eq!(context, None, "a comma ends the clause");
+        // Within 96 bytes.
+        let long = format!("go {} {} far", "a".repeat(50), "b".repeat(50));
+        let (_, context) = units(&long, "go", 0);
+        assert_eq!(context.unwrap().1.len(), 2);
     }
 }

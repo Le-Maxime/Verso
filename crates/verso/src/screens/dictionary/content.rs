@@ -179,6 +179,7 @@ pub(super) struct Visit {
     /// The page each tab showed.
     pub(super) pages: [usize; 3],
     pub(super) selected: Option<String>,
+    pub(super) context: Option<ContextWindow>,
     pub(super) snapshot: Option<Box<Snapshot>>,
     pub(super) online: Replies,
 }
