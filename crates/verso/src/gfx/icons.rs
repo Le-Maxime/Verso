@@ -83,11 +83,13 @@ pub enum Icon {
     PinOff,
     /// The Top Drawer's Sync tile (Lucide `refresh-cw`).
     Sync,
+    /// The Top Drawer's Screenshot tile (Lucide `camera`).
+    Camera,
 }
 
 impl Icon {
     #[cfg(test)]
-    pub const ALL: [Icon; 57] = [
+    pub const ALL: [Icon; 58] = [
         Icon::ArrowLeft,
         Icon::ChevronLeft,
         Icon::ChevronRight,
@@ -145,6 +147,7 @@ impl Icon {
         Icon::Pin,
         Icon::PinOff,
         Icon::Sync,
+        Icon::Camera,
     ];
 
     fn svg(self) -> &'static str {
@@ -206,6 +209,7 @@ impl Icon {
             Icon::Pin => include_str!("../../../../assets/icons/pin.svg"),
             Icon::PinOff => include_str!("../../../../assets/icons/pin-off.svg"),
             Icon::Sync => include_str!("../../../../assets/icons/refresh-cw.svg"),
+            Icon::Camera => include_str!("../../../../assets/icons/camera.svg"),
         }
     }
 }

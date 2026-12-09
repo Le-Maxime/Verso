@@ -41,6 +41,9 @@ impl Screen for Fill {
     fn keeps_canvas(&self) -> bool {
         self.kept.get()
     }
+    fn allows_top_drawer(&self) -> bool {
+        true
+    }
 }
 
 struct Fixture {
@@ -263,4 +266,74 @@ fn names_come_from_local_time_with_a_suffix_on_a_clash_and_a_fallback_without() 
     std::fs::write(dir.path().join("2026-12-08 14-03-21 (2).png"), b"").unwrap();
     assert_eq!(free_name(dir.path(), Some(at), 7), "2026-12-08 14-03-21 (3).png");
     assert_eq!(free_name(dir.path(), None, 1_765_000_000), "screenshot-1765000000.png");
+}
+
+/// Whether any pixel differs from the fixture's two plain halves.
+fn has_overlay(png: &image::DynamicImage) -> bool {
+    let bare = |y: u32| if y < HEIGHT / 2 { TOP } else { BOTTOM };
+    png.to_luma8().enumerate_pixels().any(|(_, y, p)| p.0[0] != bare(y))
+}
+
+/// Opens the drawer and returns the Screenshot tile's centre.
+fn screenshot_tile(f: &mut Fixture) -> crate::geom::Point {
+    f.app.open_drawer();
+    let drawer = f.app.drawer.as_ref().expect("the drawer opens");
+    let i = drawer.tile_kinds().iter().position(|&k| k == crate::screens::top_drawer::Tile::Screenshot).unwrap();
+    drawer.layout().tiles[i].center()
+}
+
+fn tap_at(f: &mut Fixture, p: crate::geom::Point) {
+    f.app.on_gesture(Gesture::Down(p));
+    f.app.on_gesture(Gesture::Tap(p));
+}
+
+/// A tap arms the delay; `then` runs during the countdown; the timer fires and
+/// the frame it asks for is saved.
+fn tapped_then(f: &mut Fixture, then: impl FnOnce(&mut Fixture)) -> image::DynamicImage {
+    let p = screenshot_tile(f);
+    tap_at(f, p);
+    f.app.frame();
+    let due = f.app.screenshot_due.expect("armed");
+    assert!(f.app.canvas.raw().iter().any(|&p| p != TOP && p != BOTTOM), "the countdown toast is on the canvas");
+    then(f);
+    f.app.on_tick(due);
+    f.app.frame();
+    saved(f)
+}
+
+#[test]
+fn a_tap_saves_the_screen_without_the_drawer_or_the_countdown_toast() {
+    let mut f = fixture(ColorMode::Gray8);
+    let png = tapped_then(&mut f, |_| {});
+    assert!(!has_overlay(&png), "neither the drawer nor the toast is in the PNG");
+}
+
+#[test]
+fn a_hold_saves_the_screen_without_the_drawer() {
+    let mut f = fixture(ColorMode::Gray8);
+    let p = screenshot_tile(&mut f);
+    f.app.frame();
+    f.app.on_gesture(Gesture::Down(p));
+    f.app.on_gesture(Gesture::LongPress(p));
+    f.app.frame();
+    assert!(!has_overlay(&saved(&mut f)));
+}
+
+#[test]
+fn an_overlay_that_refuses_the_drawer_is_in_a_delayed_shot() {
+    let mut f = fixture(ColorMode::Gray8);
+    let png = tapped_then(&mut f, |f| {
+        f.app.on_usb(true);
+    });
+    assert!(has_overlay(&png), "the USB prompt is in the PNG");
+}
+
+#[test]
+fn reopening_the_drawer_during_the_countdown_saves_it() {
+    let mut f = fixture(ColorMode::Gray8);
+    let png = tapped_then(&mut f, |f| {
+        f.app.open_drawer();
+        assert!(f.app.drawer.is_some());
+    });
+    assert!(has_overlay(&png), "the drawer is in the PNG");
 }

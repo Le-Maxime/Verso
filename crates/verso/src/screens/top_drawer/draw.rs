@@ -80,6 +80,7 @@ impl TopDrawer {
                 (state, tile.icon(), "Swap keys", sub.into())
             }
             Tile::Sync => (TileState::Off, tile.icon(), "Sync", "Now".into()),
+            Tile::Screenshot => (TileState::Off, tile.icon(), "Screenshot", "Hold for now".into()),
         }
     }
 

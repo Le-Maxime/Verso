@@ -80,6 +80,7 @@ pub enum Tile {
     PageAnimation,
     SwapPageButtons,
     Sync,
+    Screenshot,
     /// Opens the About page. Saved as `system_info`, its first name, so
     /// drawers that already show it keep it.
     #[serde(rename = "system_info")]
@@ -136,6 +137,10 @@ pub enum DrawerEvent {
     SwapPageButtons(bool),
     /// Progress sync's *Sync now*.
     Sync,
+    /// A tap on Screenshot: save one after a short delay.
+    Screenshot,
+    /// A hold on Screenshot: save one now.
+    ScreenshotNow,
     /// Turn the screen.
     Orientation(Orientation),
     /// The rotation panel's Auto-rotate choice.

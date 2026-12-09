@@ -310,8 +310,16 @@ impl Settings {
 pub const MAX_DAILY_GOAL_MINS: u32 = 8 * 60;
 pub const DEFAULT_PAGE_FLASH: u32 = 0;
 /// The Top Drawer's tiles on a new install.
-pub const DRAWER_TILES: [Tile; 7] =
-    [Tile::Wifi, Tile::Bluetooth, Tile::DarkMode, Tile::Orientation, Tile::Refresh, Tile::Transfer, Tile::Settings];
+pub const DRAWER_TILES: [Tile; 8] = [
+    Tile::Wifi,
+    Tile::Bluetooth,
+    Tile::DarkMode,
+    Tile::Orientation,
+    Tile::Refresh,
+    Tile::Transfer,
+    Tile::Screenshot,
+    Tile::Settings,
+];
 /// The tiles before they could be chosen, kept for settings files without
 /// the key.
 pub const LEGACY_DRAWER_TILES: [Tile; 8] = [
@@ -650,11 +658,20 @@ mod tests {
         let read = |json: &str| serde_json::from_str::<Settings>(json).map(|s| s.drawer_tiles);
         assert_eq!(read("{}")?, LEGACY_DRAWER_TILES, "existing users keep SSH");
         assert_eq!(Settings::default().drawer_tiles, DRAWER_TILES, "new installs");
-        assert_eq!(Settings::default().drawer_tiles.len(), 7);
+        assert_eq!(Settings::default().drawer_tiles.len(), 8);
         let json = serde_json::to_value(Settings::default())?;
         assert_eq!(
             json["drawer_tiles"],
-            serde_json::json!(["wifi", "bluetooth", "dark_mode", "orientation", "refresh", "transfer", "settings"])
+            serde_json::json!([
+                "wifi",
+                "bluetooth",
+                "dark_mode",
+                "orientation",
+                "refresh",
+                "transfer",
+                "screenshot",
+                "settings"
+            ])
         );
         // Unknown names and repeats go, Settings moves (or is added) last.
         let wild = r#"{"drawer_tiles":["report","settings","shiny","wifi","report",7,"dark_mode"],"page_flash":3}"#;

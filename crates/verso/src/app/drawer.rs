@@ -319,6 +319,17 @@ impl App {
                 self.close_drawer();
                 self.sync_now();
             }
+            DrawerEvent::Screenshot => {
+                self.close_drawer();
+                self.arm_screenshot();
+            }
+            DrawerEvent::ScreenshotNow => {
+                self.close_drawer();
+                // The finger is still down and the drawer that took its touch
+                // is gone: keep the rest of it from the screen below.
+                self.screenshot_touch = true;
+                self.screenshot();
+            }
             DrawerEvent::Settings => {
                 self.drop_drawer();
                 self.open_settings(None);
@@ -432,6 +443,8 @@ pub(super) mod tests {
         taps: Rc<Cell<usize>>,
         cancels: Rc<Cell<usize>>,
         swipes: Rc<Cell<usize>>,
+        /// `Move`s and `End`s: the rest of a touch whose `Down` it never saw.
+        strays: Rc<Cell<usize>>,
         open_on_tap: bool,
     }
     impl Screen for Under {
@@ -444,6 +457,7 @@ pub(super) mod tests {
                 Gesture::Tap(_) => self.taps.set(self.taps.get() + 1),
                 Gesture::Cancel(_) => self.cancels.set(self.cancels.get() + 1),
                 Gesture::Swipe { .. } => self.swipes.set(self.swipes.get() + 1),
+                Gesture::Move(_) | Gesture::End(_) => self.strays.set(self.strays.get() + 1),
                 _ => {}
             }
             Action::None
@@ -460,15 +474,24 @@ pub(super) mod tests {
         taps: Rc<Cell<usize>>,
         cancels: Rc<Cell<usize>>,
         swipes: Rc<Cell<usize>>,
+        strays: Rc<Cell<usize>>,
         ops: Arc<top_drawer::tests::FakeNet>,
         pub store: Store,
         _dir: tempfile::TempDir,
     }
     pub(in crate::app) fn drawer_app(allows: bool, open_on_tap: bool) -> DrawerApp {
         let (taps, cancels, swipes) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
+        let strays = Rc::new(Cell::new(0));
         let info =
             DeviceInfo { name: "test".into(), width: 600, height: 800, dpi: 150, color: crate::gfx::ColorMode::Gray8 };
-        let under = Under { allows, taps: taps.clone(), cancels: cancels.clone(), swipes: swipes.clone(), open_on_tap };
+        let under = Under {
+            allows,
+            taps: taps.clone(),
+            cancels: cancels.clone(),
+            swipes: swipes.clone(),
+            strays: strays.clone(),
+            open_on_tap,
+        };
         let mut app = App::new(&info, Theme::for_dpi(150), Box::new(under));
         let dir = tempfile::tempdir().unwrap();
         let store = Store::at(dir.path().to_path_buf());
@@ -480,7 +503,7 @@ pub(super) mod tests {
             wifi: ops.keeper(),
         });
         app.frame();
-        DrawerApp { app, taps, cancels, swipes, ops, store, _dir: dir }
+        DrawerApp { app, taps, cancels, swipes, strays, ops, store, _dir: dir }
     }
     fn swipe(app: &mut App, from: crate::geom::Point, to: crate::geom::Point) {
         app.on_gesture(Gesture::Down(from));
@@ -1011,6 +1034,7 @@ pub(super) mod tests {
                 taps: d.taps.clone(),
                 cancels: d.cancels.clone(),
                 swipes: d.swipes.clone(),
+                strays: d.strays.clone(),
                 open_on_tap: true,
             })]
         });
@@ -1089,6 +1113,213 @@ pub(super) mod tests {
         sync.service.wait_idle();
         d.app.on_background();
         assert_eq!(d.app.toast.as_ref().map(|t| t.text.as_str()), Some("Synced"));
+    }
+
+    /// Opens the drawer and returns the Screenshot tile's centre.
+    fn open_for_screenshot(d: &mut DrawerApp) -> Point {
+        tap(&mut d.app, Point::new(300, 600));
+        tile(&d.app, top_drawer::Tile::Screenshot)
+    }
+
+    /// A tap arms the countdown and its toast and captures nothing; the
+    /// capture comes when it ends. A hold captures at once, exactly once, and
+    /// the screen below sees nothing of that touch.
+    #[test]
+    fn screenshot_tile_tap_arms_a_delay_and_hold_captures_now() {
+        let mut d = drawer_app(true, true);
+        let p = open_for_screenshot(&mut d);
+        let panel = d.app.drawer.as_ref().unwrap().rect();
+        // Opening the drawer starts a net probe that makes `busy()` true on its
+        // own; drain it so the timer's hold is the only thing left to show.
+        settle(&mut d.app);
+        assert!(!d.app.busy());
+        tap(&mut d.app, p);
+        assert!(d.app.drawer.is_none(), "the drawer closes");
+        let due = d.app.screenshot_due.expect("armed");
+        let toast = d.app.toast.as_ref().unwrap();
+        assert_eq!(toast.text, "Screenshot in 3 seconds — tap to cancel");
+        assert_eq!(toast.until, due, "the pill lasts as long as the countdown");
+        assert!(!d.app.screenshot_pending && d.app.screenshot.is_none(), "nothing captured yet");
+        assert_eq!(d.app.deadline(), Some(due));
+        assert!(d.app.busy(), "a headless run waits for the timer");
+        let full = Update { rect: panel, mode: RefreshMode::Full };
+        assert!(d.app.frame().contains(&full), "the tap closes the drawer with its Full flash");
+
+        // Just before: still waiting, toast and all. Then both end in one pass.
+        d.app.on_tick(due - Duration::from_millis(1));
+        assert!(d.app.screenshot_due.is_some() && d.app.toast.is_some() && !d.app.screenshot_pending);
+        d.app.on_tick(due);
+        assert!(d.app.screenshot_pending && d.app.screenshot_due.is_none() && d.app.toast.is_none());
+        d.app.frame();
+        assert!(d.app.screenshot.is_some(), "the frame took it");
+
+        // A hold, on a fresh app: it acts on `LongPress`, not at the lift.
+        let mut d = drawer_app(true, true);
+        let p = open_for_screenshot(&mut d);
+        let panel = d.app.drawer.as_ref().unwrap().rect();
+        d.app.on_gesture(Gesture::Down(p));
+        assert!(!d.app.screenshot_pending, "not yet");
+        d.app.on_gesture(Gesture::LongPress(p));
+        assert!(d.app.drawer.is_none() && d.app.screenshot_pending && d.app.screenshot_due.is_none());
+        assert!(d.app.toast.is_none(), "no countdown toast");
+        let full = Update { rect: panel, mode: RefreshMode::Full };
+        assert!(d.app.frame().contains(&full), "the hold closes the drawer with its Full flash");
+    }
+
+    #[test]
+    fn a_hold_captures_once_and_the_screen_below_gets_none_of_the_touch() {
+        let mut d = drawer_app(true, true);
+        let p = open_for_screenshot(&mut d);
+        let (taps, cancels) = (d.taps.get(), d.cancels.get());
+        d.app.on_gesture(Gesture::Down(p));
+        d.app.on_gesture(Gesture::LongPress(p));
+        d.app.frame();
+        assert!(d.app.screenshot.is_some());
+        // A held finger drifting a pixel, then lifting.
+        d.app.on_gesture(Gesture::Move(Point::new(p.x + 1, p.y)));
+        d.app.on_gesture(Gesture::End(Point::new(p.x + 1, p.y)));
+        assert!(!d.app.screenshot_pending, "the lift isn't a second request");
+        assert_eq!(d.strays.get(), 0, "no orphaned Move or End below");
+        assert_eq!((d.taps.get(), d.cancels.get()), (taps, cancels));
+        assert!(d.app.drawer.is_none());
+        let started = Instant::now();
+        while d.app.screenshot.is_some() {
+            assert!(started.elapsed() < Duration::from_secs(10), "the save finishes");
+            std::thread::sleep(Duration::from_millis(5));
+            d.app.on_background();
+        }
+        d.app.frame();
+        let saved = std::fs::read_dir(d.store.screenshot_dir()).unwrap().count();
+        assert_eq!(saved, 1, "one file");
+        // The swallow ended with that touch: the next one is the screen's.
+        tap(&mut d.app, Point::new(300, 600));
+        assert!(d.app.drawer.is_some(), "the next touch reaches the screen (it opens the drawer)");
+    }
+
+    /// `Down` alone un-strands the swallow flag: a hold with no `End` after it
+    /// (a lost lift) mustn't eat the next touch.
+    #[test]
+    fn a_new_touch_after_a_hold_with_no_lift_reaches_the_screen() {
+        let mut d = drawer_app(true, true);
+        let p = open_for_screenshot(&mut d);
+        d.app.on_gesture(Gesture::Down(p));
+        d.app.on_gesture(Gesture::LongPress(p));
+        assert!(d.app.screenshot_touch);
+        let at = Point::new(300, 600);
+        d.app.on_gesture(Gesture::Down(at));
+        d.app.on_gesture(Gesture::Tap(at));
+        assert!(d.app.drawer.is_some(), "the fresh tap reaches the screen (it opens the drawer)");
+    }
+
+    #[test]
+    fn a_gesture_on_another_tile_does_not_arm_screenshot() {
+        use top_drawer::Tile;
+        let mut d = drawer_app(true, true);
+        tap(&mut d.app, Point::new(300, 600));
+        let p = tile(&d.app, Tile::Refresh);
+        d.app.on_gesture(Gesture::Down(p));
+        d.app.on_gesture(Gesture::LongPress(p));
+        d.app.on_gesture(Gesture::End(p));
+        assert!(!d.app.screenshot_pending && d.app.screenshot_due.is_none() && d.app.drawer.is_some());
+        tap(&mut d.app, p);
+        assert!(!d.app.screenshot_pending && d.app.screenshot_due.is_none(), "Refresh is Refresh");
+    }
+
+    /// The countdown's toast lasts as long as the countdown, and neither its
+    /// expiry, another toast taking its place, nor the exit prompt's clear
+    /// cancels it. Tapping another toast doesn't either; tapping its own does.
+    #[test]
+    fn only_a_tap_on_the_countdown_toast_cancels_it() {
+        let arm = |d: &mut DrawerApp| {
+            let p = open_for_screenshot(d);
+            tap(&mut d.app, p);
+            d.app.frame();
+            d.app.screenshot_due.unwrap()
+        };
+        let toast_centre = |d: &DrawerApp| d.app.toast_rect.center();
+
+        // Replaced by another toast: it still fires.
+        let mut d = drawer_app(true, true);
+        let due = arm(&mut d);
+        d.app.toast = Some(Toast::new("Syncing…", None, Instant::now()));
+        d.app.frame();
+        assert_eq!(d.app.screenshot_due, Some(due));
+        d.app.on_tick(due);
+        assert!(d.app.screenshot_pending, "the replacement didn't cancel it");
+
+        // A hold while the pill is another toast: the capture fires and only its
+        // own countdown's pill would have gone.
+        let mut d = drawer_app(true, true);
+        arm(&mut d);
+        let other = Toast::new("Synced", None, Instant::now());
+        let other_until = other.until;
+        d.app.toast = Some(other);
+        d.app.screenshot();
+        assert!(d.app.screenshot_due.is_none() && d.app.screenshot_pending);
+        assert_eq!(d.app.toast.as_ref().map(|t| t.until), Some(other_until), "the replacement stays up");
+
+        // Gone before it: the exit prompt's clear.
+        let mut d = drawer_app(true, true);
+        let due = arm(&mut d);
+        d.app.show_exit_prompt(false);
+        assert!(d.app.toast.is_none());
+        // The pill is gone but the timer isn't: the loop must still wake for it.
+        assert_eq!(d.app.deadline(), Some(due));
+        d.app.on_tick(due);
+        assert!(d.app.screenshot_pending);
+
+        // A different toast tapped away: still armed.
+        let mut d = drawer_app(true, true);
+        let due = arm(&mut d);
+        d.app.toast = Some(Toast::new("Synced", None, Instant::now()));
+        d.app.frame();
+        let p = toast_centre(&d);
+        tap(&mut d.app, p);
+        assert!(d.app.toast.is_none(), "the tap dismissed it");
+        assert_eq!(d.app.screenshot_due, Some(due));
+        d.app.on_tick(due);
+        assert!(d.app.screenshot_pending);
+
+        // Its own toast tapped: cancelled, and nothing is captured later.
+        let mut d = drawer_app(true, true);
+        let due = arm(&mut d);
+        let p = toast_centre(&d);
+        tap(&mut d.app, p);
+        assert!(d.app.toast.is_none() && d.app.screenshot_due.is_none());
+        d.app.on_tick(due + Duration::from_secs(10));
+        d.app.frame();
+        assert!(!d.app.screenshot_pending && d.app.screenshot.is_none());
+        assert_eq!(d.app.deadline(), None);
+        // Opening the drawer starts a net probe, and `busy()` answers for that
+        // too, so drain it before asking about the countdown's own hold.
+        settle(&mut d.app);
+        assert!(!d.app.busy(), "a cancelled countdown doesn't hold a headless run");
+    }
+
+    #[test]
+    fn a_tap_while_armed_starts_the_countdown_again_and_sleep_ends_it() {
+        let mut d = drawer_app(true, true);
+        let p = open_for_screenshot(&mut d);
+        tap(&mut d.app, p);
+        let first = d.app.screenshot_due.unwrap();
+        std::thread::sleep(Duration::from_millis(5));
+        let p = open_for_screenshot(&mut d);
+        tap(&mut d.app, p);
+        let second = d.app.screenshot_due.unwrap();
+        assert!(second > first, "re-armed, not stacked");
+        assert_eq!(d.app.toast.as_ref().unwrap().until, second);
+        d.app.on_sleep();
+        // Asserted apart: `busy()` and `deadline()` also answer for the net
+        // worker, the screen and a running save, none of which this test owns,
+        // so a compound assertion here fails for reasons that aren't the
+        // countdown.
+        assert!(d.app.screenshot_due.is_none(), "sleep ends the countdown");
+        assert!(d.app.toast.is_none(), "and takes the pill down");
+        // Wake: only then do `deadline()` and `on_tick` look at the timer.
+        d.app.on_wake();
+        d.app.on_tick(second + Duration::from_secs(10));
+        d.app.frame();
+        assert!(!d.app.screenshot_pending && d.app.screenshot.is_none(), "nothing fires into the wake frame");
     }
 
     #[test]

@@ -48,6 +48,10 @@ fn note(tile: Tile) -> String {
         Tile::PageAnimation => "Switch the animation on or off",
         Tile::SwapPageButtons => "Each button turns the other way",
         Tile::Sync => "Sync your reading position now",
+        // Derived, so this can't drift from the delay the toast announces.
+        Tile::Screenshot => {
+            return format!("Tap for a {}-second delay, hold to capture now", crate::app::SCREENSHOT_DELAY.as_secs());
+        }
         Tile::About => "Device, memory, storage and CPU",
     };
     note.into()
@@ -475,7 +479,7 @@ mod tests {
         let t = Theme::for_dpi(300);
         let mut s = DrawerScreen::new(&t, PW, store.clone());
         draw(&mut s, &t, PW);
-        assert_eq!(summary(&store), "7 tiles");
+        assert_eq!(summary(&store), "8 tiles");
         assert!(!s.reset.enabled, "already the default");
         let more_row = |s: &DrawerScreen, tile| s.tiles.more().iter().position(|&k| k == tile).unwrap();
         let tap = |s: &mut DrawerScreen, rect| {
@@ -483,6 +487,11 @@ mod tests {
             draw(s, &t, PW);
             toast
         };
+        // Off: Screenshot, so the steps below start from seven.
+        let r = lead(&s.shown, 6, &t);
+        tap(&mut s, r);
+        assert!(s.tiles.more().contains(&Tile::Screenshot));
+        assert_eq!(summary(&store), "7 tiles");
         // Off: Bluetooth.
         let r = lead(&s.shown, 1, &t);
         tap(&mut s, r);
@@ -556,7 +565,7 @@ mod tests {
         let t = Theme::for_dpi(300);
         let mut s = DrawerScreen::new(&t, PW, store.clone());
         draw(&mut s, &t, PW);
-        assert_eq!(summary(&store), "6 tiles");
+        assert_eq!(summary(&store), "7 tiles");
         assert!(!s.shown_names().contains(&"Bluetooth") && !s.tiles.more().contains(&Tile::Bluetooth));
         assert!(!s.tiles.more().contains(&Tile::PageAnimation), "no animating display, no tile");
         assert!(!s.tiles.more().contains(&Tile::SwapPageButtons), "no page buttons, no tile");

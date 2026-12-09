@@ -7,7 +7,7 @@
 
 use std::path::Path;
 use std::sync::mpsc::{Receiver, TryRecvError};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use anyhow::Context;
 use image::{GrayImage, RgbImage};
@@ -131,10 +131,39 @@ fn free_name(dir: &Path, now: Option<LocalDateTime>, unix: u64) -> String {
     name
 }
 
+/// How long the Screenshot tile's tap waits before capturing.
+pub(crate) const SCREENSHOT_DELAY: Duration = Duration::from_secs(3);
+
 impl App {
+    /// The Screenshot tile's tap: capture in `SCREENSHOT_DELAY`, telling the
+    /// reader so. A tap during a countdown starts it again.
+    pub(super) fn arm_screenshot(&mut self) {
+        let now = Instant::now();
+        let due = now + SCREENSHOT_DELAY;
+        let text = format!("Screenshot in {} seconds — tap to cancel", SCREENSHOT_DELAY.as_secs());
+        // The pill stays until the capture fires; `Toast::new`'s own life would
+        // end it first. Tapping it cancels (`on_gesture`), only while it is
+        // still the one carrying this `until`.
+        self.toast = Some(Toast { until: due, ..Toast::new(text, None, now) });
+        self.screenshot_due = Some(due);
+        self.needs_redraw = true;
+    }
+
+    /// Ends a running countdown and takes its pill down with it, leaving any
+    /// other toast alone. Every way a countdown can end goes through here, so
+    /// none of them can leave a pill promising a capture that won't happen.
+    pub(super) fn end_countdown(&mut self) {
+        let Some(due) = self.screenshot_due.take() else { return };
+        if self.toast.as_ref().is_some_and(|t| t.until == due) {
+            self.toast = None;
+        }
+    }
+
     /// Saves a screenshot of the next frame the app draws: the screen and
-    /// whatever is over it, but no toast that frame drew.
+    /// whatever is over it, but no toast that frame drew. Any countdown
+    /// (`arm_screenshot`) ends: a new request replaces it, and it fired this.
     pub fn screenshot(&mut self) {
+        self.end_countdown();
         // Asleep, no frame draws and the flag would survive into the first one
         // after waking, which is a different screen. `on_sleep` clears a
         // request made before sleeping; this refuses one made during it.

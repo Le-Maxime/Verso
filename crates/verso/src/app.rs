@@ -31,6 +31,7 @@ use crate::ui::widgets::Toast;
 mod drawer;
 mod screenshot;
 pub use drawer::Services;
+pub(crate) use screenshot::SCREENSHOT_DELAY;
 
 const DARK_SWITCH_WAIT: Duration = Duration::from_millis(500);
 
@@ -148,6 +149,11 @@ pub struct App {
     screenshot_pending: bool,
     /// The save of the last copy, on its own thread.
     screenshot: Option<screenshot::Saving>,
+    /// A delayed capture (the Screenshot tile's tap) fires at this time.
+    screenshot_due: Option<Instant>,
+    /// The rest of the current touch is the Screenshot tile's hold: the screen
+    /// below never saw its `Down`.
+    screenshot_touch: bool,
 }
 
 impl App {
@@ -202,6 +208,8 @@ impl App {
             syncing: None,
             screenshot_pending: false,
             screenshot: None,
+            screenshot_due: None,
+            screenshot_touch: false,
         }
     }
 
@@ -752,6 +760,7 @@ impl App {
         if matches!(g, Gesture::Down(_)) {
             self.touch_down = true;
             self.toast_touch = self.toast.is_some() && self.toast_rect.contains(g.pos());
+            self.screenshot_touch = false;
         } else if g.ends_touch() {
             self.touch_down = false;
             self.relayout_blocked = false;
@@ -803,10 +812,21 @@ impl App {
             if g.ends_touch() {
                 self.toast_touch = false;
                 if matches!(g, Gesture::Tap(_)) {
+                    // Only the countdown's own toast cancels it; another toast
+                    // is just dismissed.
+                    if self.screenshot_due.is_some() && self.toast.as_ref().map(|t| t.until) == self.screenshot_due {
+                        self.screenshot_due = None;
+                    }
                     self.toast = None;
                     self.needs_redraw = true;
                 }
             }
+            return;
+        }
+        if self.screenshot_touch {
+            // The Screenshot tile's hold acted mid-touch: the rest of it is
+            // nobody's.
+            self.screenshot_touch = !g.ends_touch();
             return;
         }
         if self.drawer_takes(g) {
@@ -875,7 +895,7 @@ impl App {
         let idle = self.stack.last().filter(|s| s.has_idle_work()).map(|_| Instant::now());
         let drawer = self.drawer.as_ref().and_then(TopDrawer::deadline);
         let dark = self.dark_pending.map(|(_, due)| due);
-        [screen, idle, drawer, self.toast.as_ref().map(|t| t.until), self.wake_cleanup, dark]
+        [screen, idle, drawer, self.toast.as_ref().map(|t| t.until), self.wake_cleanup, dark, self.screenshot_due]
             .into_iter()
             .flatten()
             .min()
@@ -902,6 +922,11 @@ impl App {
             self.forced.push(Update { rect, mode: RefreshMode::Ui });
             self.needs_redraw = true;
         }
+        // The countdown's toast lasts until this fires, so both go in one
+        // pass: the frame it draws has neither toast nor drawer in the shot.
+        if self.screenshot_due.is_some_and(|due| now >= due) {
+            self.screenshot();
+        }
         if self.toast.as_ref().is_some_and(|t| now >= t.until) {
             self.toast = None;
             self.needs_redraw = true;
@@ -921,6 +946,7 @@ impl App {
         self.dark_pending.is_some()
             || self.report.is_some()
             || self.screenshot.is_some()
+            || self.screenshot_due.is_some()
             || self.stack.last().is_some_and(|s| s.busy())
             || self.net.as_ref().is_some_and(|n| n.busy())
     }
@@ -1071,6 +1097,10 @@ impl App {
         // a different screen: forget the request rather than save the wrong
         // thing.
         self.screenshot_pending = false;
+        // `end_countdown` takes the pill down too: `Instant` is monotonic and
+        // doesn't advance across suspend, so a wake inside the delay would
+        // otherwise show "tap to cancel" for a capture that will never come.
+        self.end_countdown();
         if let Some((dark, _)) = self.dark_pending.take() {
             self.canvas.set_dark(dark);
         }
