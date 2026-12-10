@@ -141,3 +141,5 @@ pub struct Dictionaries {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(super) use tests::fit_samples;

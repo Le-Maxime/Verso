@@ -34,6 +34,7 @@ fn every_sheet_fits_every_screen() {
                 samples.extend(super::reader_menu::fit_samples(&t, screen, text, loc));
                 samples.extend(super::reader::fit_samples(&t, screen, text, loc));
                 samples.extend(super::dictionary::fit_samples(&t, screen, loc));
+                samples.extend(super::dictionaries::fit_samples(&t, screen, text, loc));
                 for parts in &samples {
                     errors
                         .extend(check(&t, screen, parts).into_iter().map(|e| format!("[{}] {font}: {e}", loc.code())));
