@@ -62,6 +62,13 @@ pub(super) fn err(status: u16, message: &str) -> Response {
     Response::json(status, &json!({ "error": message }))
 }
 
+/// What a change refused until Verso restarts says, after Files edited its
+/// data.
+pub(super) fn restart_first(store: &crate::store::Store) -> String {
+    let device = crate::platform::device_name();
+    store.l10n().fmt("web-restart-first", &[("device", device.into())])
+}
+
 /// A body that broke off: stopping, a stall, or the client gone.
 pub(super) fn read_error(e: io::Error) -> Response {
     match e.kind() {

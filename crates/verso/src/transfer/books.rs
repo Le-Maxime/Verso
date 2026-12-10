@@ -23,9 +23,11 @@ use super::Activity;
 use super::http::{BUFFER, Body, Request, Response, ScratchPath};
 use super::server::PartFile;
 use super::upload::{
-    ActivitySink, Reservation, Space, UploadGuard, create_part, err, read_error, read_json, receive, write_error,
+    ActivitySink, Reservation, Space, UploadGuard, create_part, err, read_error, read_json, receive, restart_first,
+    write_error,
 };
 use crate::annotations::{self, Collection, Manifest, export};
+use crate::i18n::L10n;
 use crate::library::collections::{self, Collections};
 use crate::library::format::BookFormat;
 use crate::library::{self, Book, Cover, LibraryIndex, PathChange, epub, files, search};
@@ -65,6 +67,7 @@ impl Books {
         let roots = self.store.library_folders();
         let index = self.library.current();
         let query = request.param("q").map(|q| search::fold(q.trim())).unwrap_or_default();
+        let l10n = self.store.l10n();
 
         let (default_folder, folders) = destination_folders(&index, &roots);
         // One listing each of the saved states and annotations, then only
@@ -77,7 +80,7 @@ impl Books {
         let mut out = Vec::with_capacity(books.len());
         for book in books {
             let folder = book.path.parent().unwrap_or_else(|| Path::new(""));
-            let group = group_label(folder, &roots);
+            let (group, loose) = group_label(folder, &roots, l10n);
             let filename = book.path.file_name().unwrap_or_default().to_string_lossy();
             if !query.is_empty() && !matches_query(book, &filename, &group, &query) {
                 continue;
@@ -85,7 +88,7 @@ impl Books {
             let state = saved.as_ref().is_none_or(|ids| ids.contains(&book.id)).then(|| self.store.book(&book.id));
             let ann_id = annotation_id_of(book);
             let highlight_count = if annotated.contains(ann_id) { highlight_count(&self.store, ann_id) } else { 0 };
-            out.push(book_json(book, folder, &group, &filename, state.as_ref(), highlight_count));
+            out.push(book_json(book, folder, (&group, loose), &filename, state.as_ref(), highlight_count));
         }
 
         let folder_list: Vec<Value> = folders
@@ -111,7 +114,7 @@ impl Books {
             Response::json(
                 409,
                 &json!({
-                    "error": format!("Restart Verso to apply your edits first: tap Done on the {}.", crate::platform::device_name()),
+                    "error": restart_first(&self.store),
                     "restart": true,
                 }),
             )
@@ -215,10 +218,10 @@ impl Books {
         let activity_folder = activity_folder_label(&dest_dir, &roots);
         guard.finish(Activity::Received { name: book.metadata.title.clone(), folder: activity_folder });
 
-        let group = group_label(&dest_dir, &roots);
+        let (group, loose) = group_label(&dest_dir, &roots, self.store.l10n());
         let filename = book.path.file_name().unwrap_or_default().to_string_lossy();
         log::info!("web app: received {} (id {})", book.path.display(), book.id);
-        Response::json(201, &book_json(&book, &dest_dir, &group, &filename, None, 0))
+        Response::json(201, &book_json(&book, &dest_dir, (&group, loose), &filename, None, 0))
     }
 
     /// `POST /api/books/mkdir`
@@ -805,27 +808,32 @@ fn folder_label(folder: &Path, roots: &[PathBuf]) -> String {
     collections::name(folder)
 }
 
-fn group_label(folder: &Path, roots: &[PathBuf]) -> String {
+/// The heading a folder's books are listed under, and whether they are
+/// loose at the top of a library folder (the page lists those last).
+fn group_label(folder: &Path, roots: &[PathBuf], l10n: L10n) -> (String, bool) {
     let roots = collections::distinct_roots(roots);
     let labels = root_labels(&roots);
     for root in &roots {
         if let Ok(rel) = folder.strip_prefix(root) {
             if rel.as_os_str().is_empty() {
-                return if roots.len() == 1 {
-                    "Loose books".into()
+                let label = if roots.len() == 1 {
+                    l10n.t("web-books-group-loose").into_owned()
                 } else {
-                    format!("{} (loose)", labels.get(root).cloned().unwrap_or_else(|| collections::name(root)))
+                    let root = labels.get(root).cloned().unwrap_or_else(|| collections::name(root));
+                    l10n.fmt("web-books-group-root-loose", &[("root", root.into())])
                 };
+                return (label, true);
             }
             let tail = rel_joined(rel);
-            return if roots.len() == 1 {
+            let label = if roots.len() == 1 {
                 tail
             } else {
                 format!("{} / {tail}", labels.get(root).cloned().unwrap_or_else(|| collections::name(root)))
             };
+            return (label, false);
         }
     }
-    collections::name(folder)
+    (collections::name(folder), false)
 }
 
 fn activity_folder_label(folder: &Path, roots: &[PathBuf]) -> String {
@@ -903,7 +911,7 @@ fn matches_query(book: &Book, filename: &str, group: &str, folded_query: &str) -
 fn book_json(
     book: &Book,
     folder: &Path,
-    group: &str,
+    (group, loose): (&str, bool),
     filename: &str,
     state: Option<&BookState>,
     highlight_count: usize,
@@ -921,6 +929,7 @@ fn book_json(
         "filename": filename,
         "folder": folder.to_string_lossy(),
         "group": group,
+        "loose": loose,
         "size": book.stamp.size,
         "progress": progress,
         "finished": finished,

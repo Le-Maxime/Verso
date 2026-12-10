@@ -9,7 +9,7 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 
 use super::http::{Body, Response};
-use super::upload::{ActivitySink, err, read_json};
+use super::upload::{ActivitySink, err, read_json, restart_first};
 use super::{Activity, SettingChange};
 use crate::online::translate::{KeyError, deepl_tier, parse_deepl_key};
 use crate::store::{Settings, Store, TranslateProvider};
@@ -37,7 +37,7 @@ impl Translate {
             return Response::json(
                 409,
                 &json!({
-                    "error": format!("Restart Verso to apply your edits first: tap Done on the {}.", crate::platform::device_name()),
+                    "error": restart_first(&self.store),
                     "restart": true,
                 }),
             );
@@ -54,7 +54,7 @@ impl Translate {
         let parsed_key = match update.api_key {
             Some(raw_key) => match parse_deepl_key(&raw_key) {
                 Ok(parsed) => Some(parsed),
-                Err(why) => return err(400, key_error(why)),
+                Err(why) => return err(400, &self.store.l10n().t(key_error(why))),
             },
             None => None,
         };
@@ -75,7 +75,7 @@ impl Translate {
             updated = Some(settings.clone());
         }) {
             log::error!("web app: saving translation settings: {e:#}");
-            return err(500, "Couldn't save translation settings.");
+            return err(500, &self.store.l10n().t("web-translate-save-failed"));
         }
         let settings = updated.unwrap();
         log::info!(
@@ -113,11 +113,11 @@ fn key_hint(key: &str) -> String {
     format!("{tail}{suffix}")
 }
 
-/// What the web app says about a refused key (it is in English).
+/// The message the web app shows for a refused key, the device's own.
 fn key_error(why: KeyError) -> &'static str {
     match why {
-        KeyError::TooLong => "API key is too long.",
-        KeyError::Invalid => "That doesn’t look like a DeepL API key.",
+        KeyError::TooLong => "translate-key-too-long",
+        KeyError::Invalid => "translate-key-invalid",
     }
 }
 

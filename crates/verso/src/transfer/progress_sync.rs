@@ -9,7 +9,7 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 
 use super::http::{Body, Response};
-use super::upload::{ActivitySink, err, read_json};
+use super::upload::{ActivitySink, err, read_json, restart_first};
 use super::{Activity, SettingChange};
 use crate::store::{Settings, Store};
 use crate::sync::{AddressError, parse_address, password_key};
@@ -41,7 +41,7 @@ impl ProgressSync {
             return Response::json(
                 409,
                 &json!({
-                    "error": format!("Restart Verso to apply your edits first: tap Done on the {}.", crate::platform::device_name()),
+                    "error": restart_first(&self.store),
                     "restart": true,
                 }),
             );
@@ -56,21 +56,22 @@ impl ProgressSync {
             Ok(update) => update,
             Err(response) => return response,
         };
+        let l10n = self.store.l10n();
         let address = match update.address.as_deref().map(parse_address) {
-            Some(Ok(address)) if address.len() > MAX_ADDRESS => return err(400, "The address is too long."),
+            Some(Ok(address)) if address.len() > MAX_ADDRESS => return err(400, &l10n.t("sync-web-address-too-long")),
             Some(Ok(address)) => Some(address),
-            Some(Err(why)) => return err(400, address_error(why)),
+            Some(Err(why)) => return err(400, &l10n.t(address_error(why))),
             None => None,
         };
         let username = update.username.map(|u| u.trim().to_owned());
         if let Some(username) = &username
             && (username.len() > MAX_LOGIN || username.chars().any(char::is_control))
         {
-            return err(400, "Invalid username.");
+            return err(400, &l10n.t("sync-web-invalid-username"));
         }
         let key = match update.password.as_deref() {
-            Some("") => return err(400, "Enter a password."),
-            Some(p) if p.len() > MAX_LOGIN => return err(400, "The password is too long."),
+            Some("") => return err(400, &l10n.t("sync-web-password-empty")),
+            Some(p) if p.len() > MAX_LOGIN => return err(400, &l10n.t("sync-web-password-too-long")),
             Some(p) => Some(password_key(p)),
             None => None,
         };
@@ -90,7 +91,7 @@ impl ProgressSync {
             updated = Some(settings.clone());
         }) {
             log::error!("web app: saving progress sync settings: {e:#}");
-            return err(500, "Couldn't save the sync settings.");
+            return err(500, &l10n.t("web-sync-save-failed"));
         }
         let settings = updated.unwrap();
         // Never the address or the login: reports would have to redact them.
@@ -114,11 +115,12 @@ impl ProgressSync {
     }
 }
 
-/// What the web app says about a refused address (it is in English).
+/// The message the web app shows for a refused address. Not a `web-`
+/// message: those go into the page, which must name no `http://`.
 fn address_error(why: AddressError) -> &'static str {
     match why {
-        AddressError::Spaces => "An address can’t contain spaces.",
-        AddressError::Scheme => "Start the address with https:// or http://.",
+        AddressError::Spaces => "sync-web-address-spaces",
+        AddressError::Scheme => "sync-web-address-scheme",
     }
 }
 

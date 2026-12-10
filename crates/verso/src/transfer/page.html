@@ -634,9 +634,13 @@ async function call(path, options = {}) {
   }
 }
 
+// `places` decimals with the language's separator (6.1, 6,1), as on the device.
+function decimal(value, places) {
+  return value.toLocaleString(LANG, { minimumFractionDigits: places, maximumFractionDigits: places, useGrouping: false });
+}
 function size(bytes) {
-  if (bytes >= 1e9) return tr("web-size-gb", { value: (bytes / 1e9).toFixed(1) });
-  if (bytes >= 1e6) return tr("web-size-mb", { value: (bytes / 1e6).toFixed(bytes >= 1e7 ? 0 : 1) });
+  if (bytes >= 1e9) return tr("web-size-gb", { value: decimal(bytes / 1e9, 1) });
+  if (bytes >= 1e6) return tr("web-size-mb", { value: decimal(bytes / 1e6, bytes >= 1e7 ? 0 : 1) });
   return tr("web-size-kb", { value: Math.max(1, Math.round(bytes / 1e3)) });
 }
 
@@ -863,13 +867,12 @@ function renderBooks() {
   const map = new Map();
   for (const b of filtered) {
     const key = b.folder + "\0" + b.group;
-    if (!map.has(key)) map.set(key, { key, label: b.group, books: [] });
+    if (!map.has(key)) map.set(key, { key, label: b.group, loose: !!b.loose, books: [] });
     map.get(key).books.push(b);
   }
   const groups = Array.from(map.values()).sort((a, b) => {
-    const aLoose = a.label === "Loose books" || a.label.endsWith(" (loose)");
-    const bLoose = b.label === "Loose books" || b.label.endsWith(" (loose)");
-    if (aLoose !== bLoose) return aLoose ? 1 : -1;
+    // Books loose at the top of a library folder come last.
+    if (a.loose !== b.loose) return a.loose ? 1 : -1;
     return a.label.localeCompare(b.label, undefined, { sensitivity: "base" });
   });
 

@@ -758,22 +758,23 @@ impl Files {
             let rel = r.strip_prefix(canon_root).ok()?;
             Some(rel.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>())
         });
+        let l10n = self.store.l10n();
         if let Some(books) = books {
-            out.push(json!({ "label": "Books", "path": join(&books) }));
+            out.push(json!({ "label": l10n.t("web-files-shortcut-books"), "path": join(&books) }));
         }
         for (label, path) in [
-            ("Fonts", "fonts".to_owned()),
-            ("Dictionaries", self.layout.verso_path("verso/data/dictionaries")),
-            ("Exports", self.layout.verso_path("verso/data/exports")),
-            ("Screenshots", self.layout.verso_path("verso/data/screenshots")),
-            ("Sleep pictures", self.layout.verso_path("verso/sleep")),
-            ("Reports", self.layout.verso_path("verso/reports")),
+            ("web-files-shortcut-fonts", "fonts".to_owned()),
+            ("web-files-shortcut-dictionaries", self.layout.verso_path("verso/data/dictionaries")),
+            ("web-files-shortcut-exports", self.layout.verso_path("verso/data/exports")),
+            ("web-files-shortcut-screenshots", self.layout.verso_path("verso/data/screenshots")),
+            ("web-files-shortcut-sleep", self.layout.verso_path("verso/sleep")),
+            ("web-files-shortcut-reports", self.layout.verso_path("verso/reports")),
         ] {
             if self.root.join(&path).is_dir() {
-                out.push(json!({ "label": label, "path": path }));
+                out.push(json!({ "label": l10n.t(label), "path": path }));
             }
         }
-        out.push(json!({ "label": "Everything", "path": "" }));
+        out.push(json!({ "label": l10n.t("web-files-shortcut-everything"), "path": "" }));
         out
     }
 

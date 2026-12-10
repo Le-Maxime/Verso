@@ -350,6 +350,29 @@ mod tests {
         assert!(!PAGE_SOURCE.contains("innerHTML"), "lists are built with textContent");
     }
 
+    /// `tr` shows a missing key as itself, so every key the page asks for
+    /// must be a web message in en.ftl.
+    #[test]
+    fn every_key_the_page_asks_for_is_in_english() {
+        let english = include_str!("../../locales/en.ftl");
+        let mut keys = Vec::new();
+        for opener in ["tr(\"", "trCount(\"", "data-i18n=\"", "data-i18n-placeholder=\"", "data-i18n-aria=\""] {
+            for (at, _) in PAGE_SOURCE.match_indices(opener) {
+                let rest = &PAGE_SOURCE[at + opener.len()..];
+                keys.push(&rest[..rest.find('"').unwrap()]);
+            }
+        }
+        assert!(keys.len() > 100, "found {} keys", keys.len());
+        let missing: Vec<_> = keys
+            .into_iter()
+            .filter(|k| {
+                !k.starts_with("web-")
+                    || !english.lines().any(|l| l.strip_prefix(*k).is_some_and(|r| r.starts_with(" =")))
+            })
+            .collect();
+        assert!(missing.is_empty(), "page.html asks for {missing:?}");
+    }
+
     struct Client {
         server: Server,
         api: Arc<Api>,

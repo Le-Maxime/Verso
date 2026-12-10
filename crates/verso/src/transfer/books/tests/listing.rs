@@ -71,11 +71,11 @@ fn list_search_download_and_delete_parity_with_book_menu() {
     let first = books.iter().find(|b| b["id"] == id1).unwrap();
     assert_eq!(first["progress"], 41);
     assert_eq!(first["has_highlights"], true);
-    assert_eq!(first["group"], "Loose books");
+    assert_eq!((&first["group"], &first["loose"]), (&json!("Loose books"), &json!(true)), "the page sorts by the flag");
     let second = books.iter().find(|b| b["id"] == id2).unwrap();
     assert!(second["progress"].is_null());
     assert_eq!(second["has_highlights"], false);
-    assert_eq!(second["group"], "Russian");
+    assert_eq!((&second["group"], &second["loose"]), (&json!("Russian"), &json!(false)));
 
     // Search filters Unicode title/author case-insensitively, and by series.
     for q in ["ТОЛСТОЙ", "epopee"] {
