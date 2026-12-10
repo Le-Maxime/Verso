@@ -235,7 +235,7 @@ impl Previews {
             }
         }
     }
-    /// The groups of `view` (a `Browse` label) changed: the Status view's
+    /// The groups of `view` (a `Browse::place_key`) changed: the Status view's
     /// follow reading states, which leave the index as it is.
     pub fn forget_groups(&mut self, view: &str) {
         self.group_picks.retain(|place, _| place.split('\u{1f}').next() != Some(view));

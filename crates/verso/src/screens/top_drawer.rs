@@ -39,7 +39,7 @@ use std::time::{Duration, Instant};
 use crate::geom::{Point, Rect};
 use crate::gfx::{HAlign, Icon, Weight};
 use crate::i18n::L10n;
-use crate::platform::{Edge, Frontlight, LightRange, Orientation, RefreshMode, Waker, bluetooth, ssh, wifi};
+use crate::platform::{Edge, Frontlight, LightRange, NetError, Orientation, RefreshMode, Waker, bluetooth, ssh, wifi};
 use crate::screens::{TopDrawerBook, format};
 use crate::store::{AutoRotate, MAX_DRAWER_TILES};
 use crate::ui::gesture::{Direction, Gesture};
@@ -256,7 +256,7 @@ enum Job {
 struct Shared {
     state: NetState,
     /// Failures to show as toasts.
-    errors: Vec<&'static str>,
+    errors: Vec<NetError>,
 }
 
 struct WorkerThread {

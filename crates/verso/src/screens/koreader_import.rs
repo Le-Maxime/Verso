@@ -343,17 +343,21 @@ fn imported_text(i: &Imported, l10n: L10n) -> String {
 
 /// What a stopped import got through: "Imported 3 of 5 books' progress".
 fn failed_text(i: &Imported, l10n: L10n) -> String {
-    let mut parts = Vec::new();
-    if i.total > 0 {
-        parts.push(l10n.fmt("ko-import-partial-progress", &[("done", i.written.into()), ("total", i.total.into())]));
-    }
-    if i.highlights_total > 0 {
-        parts.push(l10n.fmt(
-            "ko-import-partial-highlights",
-            &[("done", i.highlights_written.into()), ("total", i.highlights_total.into())],
-        ));
-    }
-    l10n.fmt("ko-import-partial-summary", &[("parts", parts.join(&l10n.t("common-and-sep")).into())])
+    let key = match (i.total > 0, i.highlights_total > 0) {
+        (false, false) => return l10n.t("ko-import-done-none").into_owned(),
+        (true, false) => "ko-import-partial-progress",
+        (false, true) => "ko-import-partial-highlights",
+        (true, true) => "ko-import-partial-both",
+    };
+    l10n.fmt(
+        key,
+        &[
+            ("done", i.written.into()),
+            ("total", i.total.into()),
+            ("highlights-done", i.highlights_written.into()),
+            ("highlights-total", i.highlights_total.into()),
+        ],
+    )
 }
 
 /// The preview: what the import will do, and the note under it.

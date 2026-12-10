@@ -157,12 +157,12 @@ impl Details {
         let series = format::series_label(&book.metadata, l10n)
             .map(|s| format!("\n\n{}", l10n.fmt("book-details-series", &[("series", s.into())])))
             .unwrap_or_default();
-        let home_tag = if state.hidden_from_continue {
-            l10n.t("book-details-removed-from-home")
+        let status_key = if state.hidden_from_continue {
+            "book-details-status-removed"
         } else if state.pinned() {
-            l10n.t("book-details-pinned-to-home")
+            "book-details-status-pinned"
         } else {
-            Cow::Borrowed("")
+            "book-details-status"
         };
         let err = book
             .error
@@ -174,7 +174,7 @@ impl Details {
             book.metadata.title.clone(),
             format!("{}{series}", l10n.fmt("book-details-author", &[("author", (&*author).into())])),
             l10n.fmt("book-details-language", &[("language", lang.into())]),
-            l10n.fmt("book-details-status", &[("status", status(state, l10n).into()), ("tag", (&*home_tag).into())]),
+            l10n.fmt(status_key, &[("status", status(state, l10n).into())]),
             format!("{}{err}", l10n.fmt("book-details-file", &[("path", book.path.display().to_string().into())])),
         ];
         if let Some(stats) = reading_stats(state, l10n) {

@@ -128,7 +128,7 @@ impl Books {
         let status =
             Groups::status(&members, |i| ReadingStatus::of(states.get(&self.index.books[i].id).unwrap_or(&default)));
         log::debug!("status groups built in {:?}", started.elapsed());
-        self.previews.forget_groups(Browse::Status.label());
+        self.previews.forget_groups(Browse::Status.place_key());
         let groups = Arc::new(Groups { status, ..Groups::default() });
         self.status_groups = Some(groups.clone());
         Some(groups)

@@ -79,6 +79,23 @@ pub mod waveform;
 pub use waveform::{DarkPictures, DarkRefresh, TurnDirection};
 pub mod wifi;
 
+/// A Wi-Fi, Bluetooth or SSH switch that failed, shown as a toast.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NetError {
+    WifiOff,
+    WifiOn,
+    /// The Bluetooth thread didn't start.
+    BluetoothSwitch,
+    BluetoothOn,
+    BluetoothOff,
+    /// The Wi-Fi and SSH thread didn't start.
+    WifiOrSsh,
+    /// Turning Wi-Fi off stopped at SSH, which wouldn't stop.
+    SshStopWifiLeftOn,
+    SshStart,
+    SshStop,
+}
+
 /// How an area of the e-ink screen should be refreshed. The app states its
 /// intent; each backend picks the matching waveform. Ordered from weakest to
 /// strongest: when areas overlap, the stronger mode wins.

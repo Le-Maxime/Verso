@@ -248,6 +248,32 @@ impl CheckError {
         text.to_owned()
     }
 
+    /// What `state.json` remembers of it.
+    pub fn failure(&self) -> CheckFailure {
+        use verso_update::Error as R;
+        match self {
+            CheckError::WifiOff => CheckFailure::WifiOff,
+            CheckError::NotConnected => CheckFailure::NotConnected,
+            CheckError::NoConnection => CheckFailure::NoConnection,
+            CheckError::Fetch(FetchError::Timeout) => CheckFailure::Timeout,
+            CheckError::Fetch(FetchError::Unreachable(_)) => CheckFailure::Unreachable,
+            CheckError::Fetch(FetchError::Tls(_)) => CheckFailure::Tls,
+            CheckError::Fetch(FetchError::Status(404)) => CheckFailure::NotFound,
+            CheckError::Fetch(FetchError::Status(code)) => CheckFailure::Status(*code),
+            CheckError::Fetch(FetchError::TooLarge(_)) => CheckFailure::TooLarge,
+            CheckError::Fetch(FetchError::Insecure(_)) => CheckFailure::Insecure,
+            CheckError::Fetch(FetchError::Other(_)) => CheckFailure::Download,
+            CheckError::Release(R::NoKeys) => CheckFailure::NoKeys,
+            CheckError::Release(R::UnsupportedFormat(_)) | CheckError::Refused(Refusal::NeedsNewerApp { .. }) => {
+                CheckFailure::NeedsNewer
+            }
+            CheckError::Release(R::Manifest(_)) => CheckFailure::Manifest,
+            CheckError::Release(_) => CheckFailure::Unsigned,
+            CheckError::Refused(Refusal::Stale { .. }) => CheckFailure::Stale,
+            CheckError::Unread => CheckFailure::Unread,
+        }
+    }
+
     /// Wi-Fi wasn't ready, so nothing was tried.
     fn before_network(&self) -> bool {
         matches!(self, CheckError::WifiOff | CheckError::NotConnected | CheckError::NoConnection)
@@ -256,6 +282,71 @@ impl CheckError {
     /// The network didn't answer, which is usual while Wi-Fi reconnects.
     fn no_answer(&self) -> bool {
         matches!(self, CheckError::Fetch(FetchError::Timeout | FetchError::Unreachable(_)))
+    }
+}
+
+/// A failed check as `state.json` keeps it (`State::error`): a code
+/// in no language, which the screens put in words.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CheckFailure {
+    WifiOff,
+    NotConnected,
+    NoConnection,
+    Timeout,
+    Unreachable,
+    Tls,
+    NotFound,
+    /// Any other HTTP error status.
+    Status(u16),
+    TooLarge,
+    Insecure,
+    Download,
+    NoKeys,
+    NeedsNewer,
+    Manifest,
+    Unsigned,
+    Stale,
+    Unread,
+    /// A code this version doesn't know, or the English sentence that
+    /// Verso 0.x saved before the codes.
+    Unknown,
+}
+
+impl CheckFailure {
+    const CODES: [(CheckFailure, &str); 16] = [
+        (CheckFailure::WifiOff, "wifi-off"),
+        (CheckFailure::NotConnected, "not-connected"),
+        (CheckFailure::NoConnection, "no-connection"),
+        (CheckFailure::Timeout, "timeout"),
+        (CheckFailure::Unreachable, "unreachable"),
+        (CheckFailure::Tls, "tls"),
+        (CheckFailure::NotFound, "not-found"),
+        (CheckFailure::TooLarge, "too-large"),
+        (CheckFailure::Insecure, "insecure"),
+        (CheckFailure::Download, "download"),
+        (CheckFailure::NoKeys, "no-keys"),
+        (CheckFailure::NeedsNewer, "needs-newer"),
+        (CheckFailure::Manifest, "manifest"),
+        (CheckFailure::Unsigned, "unsigned"),
+        (CheckFailure::Stale, "stale"),
+        (CheckFailure::Unread, "unread"),
+    ];
+
+    /// Saved in `state.json`: never change one.
+    pub fn code(self) -> String {
+        match self {
+            CheckFailure::Status(status) => format!("http-{status}"),
+            CheckFailure::Unknown => "unknown".to_owned(),
+            known => Self::CODES.iter().find(|(f, _)| *f == known).map_or("unknown", |(_, code)| code).to_owned(),
+        }
+    }
+
+    /// The failure `code` names; `Unknown` for anything else.
+    pub fn parse(code: &str) -> Self {
+        if let Some(status) = code.strip_prefix("http-").and_then(|s| s.parse().ok()) {
+            return CheckFailure::Status(status);
+        }
+        Self::CODES.iter().find(|(_, c)| *c == code).map_or(CheckFailure::Unknown, |(f, _)| *f)
     }
 }
 

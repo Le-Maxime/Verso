@@ -14,7 +14,7 @@ use crate::library::worker::{CoverPause, Worker as LibraryWorker};
 use crate::platform::Waker;
 use crate::screens::{Action, EventCx, Screen};
 use crate::store::Store;
-use crate::transfer::{Activity, Device, Failure, Phase, Session, Snapshot, Stop};
+use crate::transfer::{Activity, Device, Failure, Phase, Session, SettingChange, Snapshot, Stop};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK, INK2, LINE, PAPER, Theme};
 use crate::ui::widget::DrawCx;
@@ -467,7 +467,7 @@ impl TransferScreen {
                     l10n.fmt("transfer-activity-dictionary", &[("name", name.as_str().into())]),
                     String::new(),
                 ),
-                Activity::Setting { label } => (Some(Icon::Check), setting_activity_label(label, l10n), String::new()),
+                Activity::Setting(change) => (Some(Icon::Check), setting_change(*change, l10n), String::new()),
             };
             let icon_w = t.icon_small + t.mm(2.0);
             if let Some(icon) = icon {
@@ -484,15 +484,14 @@ impl TransferScreen {
     }
 }
 
-fn setting_activity_label(raw: &str, l10n: L10n) -> String {
-    match raw {
-        "Sync login saved" => l10n.t("transfer-setting-sync-saved").into_owned(),
-        "DeepL API key saved" => l10n.t("translate-key-saved").into_owned(),
-        "DeepL API key removed" => l10n.t("translate-key-removed").into_owned(),
-        _ => match raw.strip_prefix("Translate: ") {
-            Some(provider) => l10n.fmt("transfer-setting-translate", &[("provider", provider.into())]),
-            None => raw.to_owned(),
-        },
+fn setting_change(change: SettingChange, l10n: L10n) -> String {
+    match change {
+        SettingChange::SyncLogin => l10n.t("transfer-setting-sync-saved").into_owned(),
+        SettingChange::DeepLKeySaved => l10n.t("translate-key-saved").into_owned(),
+        SettingChange::DeepLKeyRemoved => l10n.t("translate-key-removed").into_owned(),
+        SettingChange::TranslateProvider(provider) => {
+            l10n.fmt("transfer-setting-translate", &[("provider", provider.service_name().into())])
+        }
     }
 }
 

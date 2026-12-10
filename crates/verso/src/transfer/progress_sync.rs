@@ -8,11 +8,11 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 
-use super::Activity;
 use super::http::{Body, Response};
 use super::upload::{ActivitySink, err, read_json};
+use super::{Activity, SettingChange};
 use crate::store::{Settings, Store};
-use crate::sync::{parse_address, password_key};
+use crate::sync::{AddressError, parse_address, password_key};
 
 const MAX_BODY: usize = 2048;
 /// The longest address, username and password, as the Kindle's fields take.
@@ -59,7 +59,7 @@ impl ProgressSync {
         let address = match update.address.as_deref().map(parse_address) {
             Some(Ok(address)) if address.len() > MAX_ADDRESS => return err(400, "The address is too long."),
             Some(Ok(address)) => Some(address),
-            Some(Err(why)) => return err(400, &format!("{why}.")),
+            Some(Err(why)) => return err(400, address_error(why)),
             None => None,
         };
         let username = update.username.map(|u| u.trim().to_owned());
@@ -96,7 +96,7 @@ impl ProgressSync {
         // Never the address or the login: reports would have to redact them.
         log::info!("web app: updated the progress sync login");
         if changed {
-            self.activity.push(Activity::Setting { label: "Sync login saved".to_owned() });
+            self.activity.push(Activity::Setting(SettingChange::SyncLogin));
         }
         Response::json(200, &self.state(&settings))
     }
@@ -111,6 +111,14 @@ impl ProgressSync {
             "has_password": !sync.key.is_empty(),
             "restart": self.store.live_data_edited(),
         })
+    }
+}
+
+/// What the web app says about a refused address (it is in English).
+fn address_error(why: AddressError) -> &'static str {
+    match why {
+        AddressError::Spaces => "An address can’t contain spaces.",
+        AddressError::Scheme => "Start the address with https:// or http://.",
     }
 }
 

@@ -78,18 +78,26 @@ pub fn deepl_endpoint(api_key: &str) -> &'static str {
     }
 }
 
+/// Why [`parse_deepl_key`] refused a key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyError {
+    TooLong,
+    /// Characters no DeepL key has.
+    Invalid,
+}
+
 /// Validates and trims a DeepL API key entered by the user. Empty input clears
 /// the stored key (`Ok(None)`).
-pub fn parse_deepl_key(raw: &str) -> Result<Option<String>, &'static str> {
+pub fn parse_deepl_key(raw: &str) -> Result<Option<String>, KeyError> {
     let key = raw.trim();
     if key.is_empty() {
         return Ok(None);
     }
     if key.len() > 256 {
-        return Err("API key is too long.");
+        return Err(KeyError::TooLong);
     }
     if !key.bytes().all(|b| b.is_ascii_graphic()) {
-        return Err("That doesn’t look like a DeepL API key.");
+        return Err(KeyError::Invalid);
     }
     Ok(Some(key.to_owned()))
 }

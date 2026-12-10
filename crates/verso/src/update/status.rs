@@ -27,6 +27,7 @@ impl Status {
         }
         let s = &self.state;
         if let Some(error) = &s.error {
+            let error = crate::screens::format::check_failure(CheckFailure::parse(error), crate::i18n::L10n::default());
             let tried = s.attempted.map(|at| format!("Tried {}: ", when(at))).unwrap_or_default();
             let checked = s.checked.map(|at| format!(" Last checked {}.", when(at))).unwrap_or_default();
             return format!("{tried}{error}{checked}");

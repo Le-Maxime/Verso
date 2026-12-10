@@ -13,7 +13,6 @@ action-done = Done
 action-ok = OK
 action-reset-default = Reset to default
 action-save = Save
-common-and-sep = { " " }and{ " " }
 common-cancel = Cancel
 common-cancelling = Cancelling…
 common-close = Close
@@ -168,14 +167,17 @@ update-err-manifest = The release information is damaged.
 update-err-unsigned = The release isn’t signed by Verso, so it was ignored.
 update-err-stale = The server offered an older release than before, so it was ignored.
 update-err-unread = Couldn’t read Verso’s update records. Try again in a minute.
+update-err-unknown = The last check failed.
 update-status-checking = Checking…
-update-status-tried-prefix = Tried { $when }:{ " " }
-update-status-last-checked-suffix = { " " }Last checked { $when }.
-update-status-error = { $tried }{ $error }{ $checked }
-update-status-checked-suffix = { " " }Checked { $when }.
-update-status-skipped-suffix = { " " }You skipped it.
-update-status-available = Verso { $version } is available, a { $size } download.{ $skipped }{ $checked }
-update-status-up-to-date = Up to date.{ $checked }
+# $error is one of the update-err-* sentences; $tried and $checked are clock-since-* times.
+update-status-error-tried = Tried { $tried }: { $error }
+update-status-error-checked = { $error } Last checked { $checked }.
+update-status-error-tried-checked = Tried { $tried }: { $error } Last checked { $checked }.
+update-status-available = Verso { $version } is available, a { $size } download.
+update-status-available-checked = Verso { $version } is available, a { $size } download. Checked { $checked }.
+update-status-available-skipped = Verso { $version } is available, a { $size } download. You skipped it.
+update-status-available-skipped-checked = Verso { $version } is available, a { $size } download. You skipped it. Checked { $checked }.
+update-status-up-to-date = Up to date. Checked { $checked }.
 update-status-never-checked = Not checked yet.
 update-dl-title-wifi-off = Wi-Fi is off
 update-dl-title-not-connected = Wi-Fi isn’t connected
@@ -484,15 +486,22 @@ ko-import-done-both =
     }
 ko-import-partial-progress =
     { $total ->
-        [one] { $done } of { $total } book’s progress
-       *[other] { $done } of { $total } books’ progress
+        [one] Imported { $done } of { $total } book’s progress
+       *[other] Imported { $done } of { $total } books’ progress
     }
 ko-import-partial-highlights =
-    { $total ->
-        [one] { $done } of { $total } book’s highlights
-       *[other] { $done } of { $total } books’ highlights
+    { $highlights-total ->
+        [one] Imported { $highlights-done } of { $highlights-total } book’s highlights
+       *[other] Imported { $highlights-done } of { $highlights-total } books’ highlights
     }
-ko-import-partial-summary = Imported { $parts }
+ko-import-partial-both =
+    { $total ->
+        [one] Imported { $done } of { $total } book’s progress
+       *[other] Imported { $done } of { $total } books’ progress
+    } and { $highlights-total ->
+        [one] { $highlights-done } of { $highlights-total } book’s highlights
+       *[other] { $highlights-done } of { $highlights-total } books’ highlights
+    }
 ko-import-empty = No KOReader progress or highlights found.
 ko-import-empty-note = KOReader keeps each book's progress and highlights in a .sdr folder beside the book.
 ko-import-found-progress =
@@ -744,8 +753,8 @@ about-interval-3s = 3s
 about-model = Model
 about-firmware = Firmware
 about-uptime = Uptime
-about-ram-est = { " " }(est.)
-about-ram-pair = { $avail } / { $total } MB{ $est }
+about-ram-pair = { $avail } / { $total } MB
+about-ram-pair-est = { $avail } / { $total } MB (est.)
 about-ram-free-total = RAM free / total
 about-verso-ram = Verso RAM used
 about-storage-free-total = Storage free / total
@@ -1047,14 +1056,19 @@ sleep-fit-search = Sleep picture fit
 sleep-background = Background
 sleep-background-search = Sleep picture background
 sleep-background-note = Shows through transparent parts of pictures and Fit’s bars. Transparent shows the screen you left.
-sleep-pictures-none-ready = No pictures ready: the book cover shows instead
-sleep-pictures-ready =
-    { $count ->
-        [one] { $count } picture ready
-       *[other] { $count } pictures ready
-    }
-sleep-pictures-skipped-suffix = , { $count } skipped
-sleep-pictures-note = { $ready }{ $skipped }. { $folder }
+# $folder is sleep-folder-note.
+sleep-pictures-note =
+    { $ready ->
+        [0] No pictures ready: the book cover shows instead
+        [one] { $ready } picture ready
+       *[other] { $ready } pictures ready
+    }. { $folder }
+sleep-pictures-note-skipped =
+    { $ready ->
+        [0] No pictures ready: the book cover shows instead
+        [one] { $ready } picture ready
+       *[other] { $ready } pictures ready
+    }, { $skipped } skipped. { $folder }
 sleep-kw-show = screensaver, wallpaper, cover, pictures
 sleep-kw-cover-fill = screensaver, crop, zoom, scale, bars, fit
 sleep-kw-order = screensaver, shuffle, random
@@ -1088,8 +1102,8 @@ updates-summary-auto = checks automatically
 updates-summary-manual = checks when you ask
 updates-button = Update
 updates-card-download = { $size } download
-updates-card-skipped-suffix = { " " }· Skipped
-updates-card-checked-suffix = { " " }· Checked { $when }
+updates-card-download-skipped = { $size } download · Skipped
+updates-card-download-checked = { $size } download · Checked { $when }
 updates-dev-on = Developer mode on
 updates-dev-off = Developer mode off
 updates-dev-off-restart = Developer mode off. Restart the { $device } to let it sleep.
@@ -1605,7 +1619,7 @@ stats-calendar-landscape-note = { $duration } · { $days }d
 stats-calendar-tap-hint = Tap a day for sessions
 stats-cell-hours-min = { $hours }h{ $minutes }
 stats-chart-days-read = { $days } read
-stats-chart-goal-suffix = { $read } · { $goal } goal
+stats-chart-days-read-goal = { $days } read · { $goal } goal
 stats-compact-min = { $minutes }m
 stats-daily-goal-heading = Daily reading goal
 stats-daily-goal-label = Daily goal
@@ -2094,10 +2108,10 @@ book-details-author = Author: { $author }
 book-details-file = File: { $path }
 book-details-language = Language: { $language }
 book-details-metadata-error = Metadata error: { $error }
-book-details-pinned-to-home = (pinned to Home)
-book-details-removed-from-home = (removed from Home)
 book-details-series = Series: { $series }
-book-details-status = Status: { $status }{ $tag }
+book-details-status = Status: { $status }
+book-details-status-pinned = Status: { $status } (pinned to Home)
+book-details-status-removed = Status: { $status } (removed from Home)
 book-details-title = Details
 book-stats-days-read = Days read: { $days }
 book-stats-first-read = First read: { $date }

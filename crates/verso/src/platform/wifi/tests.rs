@@ -182,7 +182,7 @@ fn a_failed_switch_leaves_the_manual_switch_off_and_retries_an_off_after_a_grace
     assert_eq!(step(&mut c, t), Some(true));
     c.release(hold, t);
     assert!(!failed(&mut c, t, true));
-    assert_eq!(c.errors, ["Couldn't turn Wi-Fi off"]);
+    assert_eq!(c.errors, [crate::platform::NetError::WifiOff]);
     assert_eq!(step(&mut c, t + GRACE - Duration::from_secs(1)), None);
     assert!(!failed(&mut c, t + GRACE, true));
     assert_eq!(c.errors.len(), 1, "the retry isn't reported again");

@@ -218,7 +218,7 @@ fn tiles_ask_for_their_actions_and_pending_tiles_ignore_taps() {
     assert_eq!(tap_tile(&mut d, Tile::Wifi), Some(DrawerEvent::Wifi(false)));
     assert_eq!(tap_tile(&mut d, Tile::Ssh), Some(DrawerEvent::Ssh(false)));
     d.net = net(Some(true), false);
-    d.net.ssh.unavailable = Some("not installed");
+    d.net.ssh.unavailable = Some(crate::platform::ssh::Unavailable::NotInstalled);
     assert_eq!(tap_tile(&mut d, Tile::Ssh), None);
     // A switch finishing under a held press doesn't turn a dashed tile live.
     d.net = net(Some(false), false);

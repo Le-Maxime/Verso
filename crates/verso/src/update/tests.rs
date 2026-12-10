@@ -248,7 +248,7 @@ fn a_wake_waits_for_wifi_to_reconnect() {
     b.install("0.1.0", false, &[]);
     b.wake();
     assert!(b.server.paths().len() >= 2, "retried");
-    assert_eq!(b.saved().error.as_deref(), Some("The update server took too long to answer."));
+    assert_eq!(b.saved().error.as_deref(), Some("timeout"));
 }
 
 #[test]
@@ -391,7 +391,7 @@ fn bad_signatures_are_refused_and_keep_the_last_offer() {
         b.now.store(START + HOUR, Ordering::Relaxed);
         b.check(true);
         let state = b.saved();
-        assert_eq!(state.error.as_deref(), Some("The release isn’t signed by Verso, so it was ignored."));
+        assert_eq!(state.error.as_deref(), Some("unsigned"));
         assert_eq!((state.checked, state.attempted), (Some(START), Some(START + HOUR)));
         assert_eq!(state.available, offer, "a refused manifest changes nothing");
         assert_eq!(b.note(), "Tried at 3600: The release isn’t signed by Verso, so it was ignored. Last checked at 0.");
@@ -414,7 +414,7 @@ fn downgrades_and_replays_are_not_offered() {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(&path, br#"{"newest_seen":"0.4.0"}"#).unwrap();
     b.check(true);
-    assert_eq!(b.saved().error.as_deref(), Some("The server offered an older release than before, so it was ignored."));
+    assert_eq!(b.saved().error.as_deref(), Some("stale"));
     assert_eq!(b.saved().available, None);
 }
 
@@ -425,7 +425,7 @@ fn minimum_app_version_and_skipped_versions() {
     let b = bench(serve(MANIFEST, SIG));
     b.install("0.2.0", false, &[("app", &component_hash("app")), ("fonts", "old")]);
     b.check(true);
-    assert_eq!(b.saved().error.as_deref(), Some("This release needs a newer Verso. Install it by hand."));
+    assert_eq!(b.saved().error.as_deref(), Some("needs-newer"));
     // With the app changing too, both are offered together.
     let b = bench(serve(MANIFEST, SIG));
     b.install("0.2.0", false, &[("app", "old"), ("fonts", "old")]);
@@ -440,24 +440,55 @@ fn minimum_app_version_and_skipped_versions() {
 }
 
 #[test]
-fn network_failures_are_saved_in_plain_words() {
+fn network_failures_are_saved_as_codes() {
     let silent = Server::start(vec![("/latest.json", Reply::Silent)]);
     let b = bench(silent);
     let started = Instant::now();
     b.check(true);
     assert!(started.elapsed() < Duration::from_secs(3), "{:?}", started.elapsed());
-    assert_eq!(b.saved().error.as_deref(), Some("The update server took too long to answer."));
+    assert_eq!(b.saved().error.as_deref(), Some("timeout"));
     assert_eq!(b.saved().checked, None);
     assert_eq!(b.note(), "Tried at 0: The update server took too long to answer.");
 
     let b = bench(Server::start(vec![]));
     b.check(true);
-    assert_eq!(b.saved().error.as_deref(), Some("No release was found on the update server."));
+    assert_eq!(b.saved().error.as_deref(), Some("not-found"));
 
     let b = bench(Server::start(vec![("/latest.json", Reply::Ok(vec![b' '; MAX_MANIFEST_BYTES + 1]))]));
     b.check(true);
-    assert_eq!(b.saved().error.as_deref(), Some("The update server sent an unexpectedly large file."));
+    assert_eq!(b.saved().error.as_deref(), Some("too-large"));
     assert_eq!(b.server.paths(), ["/latest.json"], "no signature fetched after a failure");
+}
+
+#[test]
+fn saved_failure_codes_read_back_and_older_sentences_are_unknown() {
+    let all = [
+        CheckFailure::WifiOff,
+        CheckFailure::NotConnected,
+        CheckFailure::NoConnection,
+        CheckFailure::Timeout,
+        CheckFailure::Unreachable,
+        CheckFailure::Tls,
+        CheckFailure::NotFound,
+        CheckFailure::Status(503),
+        CheckFailure::TooLarge,
+        CheckFailure::Insecure,
+        CheckFailure::Download,
+        CheckFailure::NoKeys,
+        CheckFailure::NeedsNewer,
+        CheckFailure::Manifest,
+        CheckFailure::Unsigned,
+        CheckFailure::Stale,
+        CheckFailure::Unread,
+        CheckFailure::Unknown,
+    ];
+    for failure in all {
+        assert_eq!(CheckFailure::parse(&failure.code()), failure, "{}", failure.code());
+    }
+    // A state.json from before the codes: its English sentence still loads.
+    let old = br#"{"attempted": 5, "error": "The update server took too long to answer."}"#;
+    let state = State::parse(old).unwrap();
+    assert_eq!(CheckFailure::parse(state.error.as_deref().unwrap()), CheckFailure::Unknown);
 }
 
 #[test]

@@ -255,7 +255,7 @@ fn ssh_note(pending: Option<bool>, s: &ssh::Status, wifi: Option<bool>, rechecki
     }
     if !s.running {
         return match s.unavailable {
-            Some(reason) => format::ssh_unavailable(reason, l10n).into_owned(),
+            Some(why) => format::ssh_unavailable(why, l10n),
             None => l10n.fmt("ssh-note-port-keys", &[("port", ssh::PORT.into())]),
         };
     }

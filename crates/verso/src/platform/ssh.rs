@@ -18,12 +18,37 @@ pub const PORT: u16 = 2222;
 /// The reason a running server holds Wi-Fi (`wifi::Keeper::keep`).
 pub const SSH_HOLD: &str = "the SSH server";
 
+/// Why the server can't be started.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    not(any(feature = "kindle", feature = "kobo")),
+    allow(dead_code, reason = "the simulator's server always starts")
+)]
+pub enum Unavailable {
+    /// The server binary ([`Unavailable::BINARY`]) is missing.
+    NotInstalled,
+    /// No keys file ([`Unavailable::KEYS`]), not even KOReader's.
+    NoKeys,
+}
+impl Unavailable {
+    /// The server binary, in Verso's folder as people see it over USB.
+    #[cfg(not(feature = "kobo"))]
+    pub const BINARY: &str = "verso/bin/dropbear";
+    #[cfg(feature = "kobo")]
+    pub const BINARY: &str = ".adds/verso/bin/dropbear";
+    /// The keys allowed to log in, as people see the file over USB.
+    #[cfg(not(feature = "kobo"))]
+    pub const KEYS: &str = "verso/ssh/authorized_keys";
+    #[cfg(feature = "kobo")]
+    pub const KEYS: &str = ".adds/verso/ssh/authorized_keys";
+}
+
 /// What the Settings row shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Status {
     pub running: bool,
     /// Why the server can't be started, if it can't.
-    pub unavailable: Option<&'static str>,
+    pub unavailable: Option<Unavailable>,
     /// This device's address on the local network, if it has one.
     pub address: Option<String>,
     /// The name it's advertised as, without `.local` (e.g. `verso`, or
@@ -96,7 +121,7 @@ fn local_address() -> Option<String> {
 mod imp {
     use super::super::process::{alive, runs_replaced, spawn_detached, wait_until};
     use super::super::{firewall, mdns};
-    use super::{PORT, Status, local_address};
+    use super::{PORT, Status, Unavailable, local_address};
     use anyhow::{Context, Result, bail};
     use std::fs;
     use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
@@ -104,17 +129,6 @@ mod imp {
     use std::process::{Command, Stdio};
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::Duration;
-
-    /// The Settings row's reasons, with Verso's folder as people see it
-    /// over USB.
-    #[cfg(feature = "kindle")]
-    const NOT_INSTALLED: &str = "Not installed (verso/bin/dropbear is missing)";
-    #[cfg(feature = "kindle")]
-    const NO_KEYS: &str = "No SSH keys: add one to verso/ssh/authorized_keys";
-    #[cfg(feature = "kobo")]
-    const NOT_INSTALLED: &str = "Not installed (.adds/verso/bin/dropbear is missing)";
-    #[cfg(feature = "kobo")]
-    const NO_KEYS: &str = "No SSH keys: add one to .adds/verso/ssh/authorized_keys";
 
     fn app() -> &'static Path {
         super::super::storage::paths().app()
@@ -207,11 +221,11 @@ mod imp {
         start(hostname)
     }
 
-    fn unavailable() -> Option<&'static str> {
+    fn unavailable() -> Option<Unavailable> {
         if !binary().exists() {
-            Some(NOT_INSTALLED)
+            Some(Unavailable::NotInstalled)
         } else if keys_source().is_none() {
-            Some(NO_KEYS)
+            Some(Unavailable::NoKeys)
         } else {
             None
         }
@@ -241,7 +255,7 @@ mod imp {
             return Ok(());
         }
         if let Some(reason) = unavailable() {
-            bail!("{reason}");
+            bail!("SSH unavailable: {reason:?}");
         }
         prepare_keys()?;
         #[cfg(feature = "kobo")]

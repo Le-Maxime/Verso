@@ -74,7 +74,7 @@ impl Navigation {
 
 /// See [`Navigation::group_place`].
 pub fn group_place(browse: Browse, group: Option<&str>, series: Option<&str>) -> String {
-    let mut place = browse.label().to_owned();
+    let mut place = browse.place_key().to_owned();
     for key in [group, series].into_iter().flatten() {
         place.push('\u{1f}');
         place.push_str(key);

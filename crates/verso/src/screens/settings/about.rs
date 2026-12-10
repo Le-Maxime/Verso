@@ -223,14 +223,9 @@ impl AboutPage {
         // 50.8 mm column beside its label on a 6" landscape screen. The label
         // says which figure is which, as a bare pair reads as used of total.
         let memory = self.snap.memory.map_or(NONE.into(), |m| {
-            let est = if m.estimated { l10n.t("about-ram-est").into_owned() } else { String::new() };
             l10n.fmt(
-                "about-ram-pair",
-                &[
-                    ("avail", (m.available_kib / 1024).into()),
-                    ("total", (m.total_kib / 1024).into()),
-                    ("est", est.into()),
-                ],
+                if m.estimated { "about-ram-pair-est" } else { "about-ram-pair" },
+                &[("avail", (m.available_kib / 1024).into()), ("total", (m.total_kib / 1024).into())],
             )
         });
         let rss = self.snap.rss_kib.map_or(NONE.into(), |kib| mib(kib, l10n));

@@ -37,9 +37,6 @@ use super::{Book, LibraryIndex, squash};
 /// calibre's placeholder for a missing author or sort name.
 const CALIBRE_UNKNOWN: &str = "unknown";
 
-/// What an author without a name is listed as.
-pub const UNKNOWN_AUTHOR: &str = "Unknown author";
-
 /// What Library browses: its folders, or the groups of one view. Saved in
 /// `library-navigation.json`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -57,7 +54,10 @@ pub enum Browse {
 impl Browse {
     pub const ALL: [Browse; 6] =
         [Browse::Folders, Browse::Books, Browse::Authors, Browse::Series, Browse::Genres, Browse::Status];
-    pub fn label(self) -> &'static str {
+    /// Its part of a place (`collections::group_place`), which
+    /// `library-navigation.json` saves: never change one. Screens show
+    /// `format::browse_label`.
+    pub fn place_key(self) -> &'static str {
         match self {
             Browse::Folders => "Folders",
             Browse::Books => "All books",
@@ -74,7 +74,8 @@ impl Browse {
 pub struct Group {
     /// What books meet on; empty for Unknown author.
     pub key: String,
-    /// The name shown.
+    /// The name shown, from the books; empty where the screen words it
+    /// (`format::group_display_name`): Unknown author and the Status groups.
     pub name: String,
     /// Where the group goes among its view's groups.
     pub order: Natural,
@@ -125,7 +126,9 @@ impl ReadingStatus {
             ReadingStatus::Unread
         }
     }
-    fn key(self) -> &'static str {
+    /// Its Status group's key, which `library-navigation.json` saves
+    /// (`Navigation::group`): never change one.
+    pub fn key(self) -> &'static str {
         match self {
             ReadingStatus::Reading => "reading",
             ReadingStatus::Unread => "unread",
@@ -133,13 +136,9 @@ impl ReadingStatus {
             ReadingStatus::DidNotFinish => "did-not-finish",
         }
     }
-    fn name(self) -> &'static str {
-        match self {
-            ReadingStatus::Reading => "Reading",
-            ReadingStatus::Unread => "Unread",
-            ReadingStatus::Finished => "Finished",
-            ReadingStatus::DidNotFinish => "Did not finish",
-        }
+    /// The status whose group has `key`.
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|s| s.key() == key)
     }
 }
 
@@ -231,7 +230,7 @@ impl Groups {
             .filter(|(_, books)| !books.is_empty())
             .map(|(status, books)| Group {
                 key: status.key().to_owned(),
-                name: status.name().to_owned(),
+                name: String::new(),
                 order: Natural::default(),
                 books,
                 series: Vec::new(),
@@ -334,7 +333,7 @@ impl Groups {
             .into_iter()
             .map(|(key, bucket)| {
                 let (name, order) = if key.is_empty() {
-                    (UNKNOWN_AUTHOR.to_owned(), Natural::default())
+                    (String::new(), Natural::default())
                 } else if let Some(sort) = bucket.sorts.best() {
                     (sort.to_owned(), Natural::new(sort))
                 } else {
@@ -589,7 +588,7 @@ mod tests {
             (&[], "", "", &[]),
             (&[("Terry Pratchett", "")], "", "", &[]),
         ]);
-        assert_eq!(names(&groups.authors), ["Gaiman, Neil", "Le Guin, Ursula K.", "Terry Pratchett", UNKNOWN_AUTHOR]);
+        assert_eq!(names(&groups.authors), ["Gaiman, Neil", "Le Guin, Ursula K.", "Terry Pratchett", ""]);
         let books: Vec<Vec<usize>> = groups.authors.iter().map(|g| g.books.clone()).collect();
         assert_eq!(books, [vec![3], vec![0, 1, 2], vec![3, 5], vec![4]]);
     }
@@ -611,7 +610,7 @@ mod tests {
             "Gwynne, John",
             "King, Owen",
             "King, Stephen",
-            UNKNOWN_AUTHOR,
+            "",
         ];
         assert_eq!(names(&groups.authors), expected);
     }
@@ -672,13 +671,14 @@ mod tests {
             dnf,
         ];
         let groups = Groups::status(&[0, 1, 2, 3, 4, 5, 6], |i| ReadingStatus::of(&states[i]));
-        let shown: Vec<(&str, &[usize])> = groups.iter().map(|g| (g.name.as_str(), g.books.as_slice())).collect();
+        let shown: Vec<(&str, &[usize])> = groups.iter().map(|g| (g.key.as_str(), g.books.as_slice())).collect();
         let expected: [(&str, &[usize]); 4] =
-            [("Reading", &[1, 3, 5]), ("Unread", &[0]), ("Finished", &[2, 4]), ("Did not finish", &[6])];
+            [("reading", &[1, 3, 5]), ("unread", &[0]), ("finished", &[2, 4]), ("did-not-finish", &[6])];
         assert_eq!(
             shown, expected,
             "re-reading is Reading; marked finished unopened is Finished; DNF has its own group"
         );
-        assert_eq!(names(&Groups::status(&[0], |_| ReadingStatus::Unread)), ["Unread"], "empty groups left out");
+        let keys: Vec<String> = Groups::status(&[0], |_| ReadingStatus::Unread).into_iter().map(|g| g.key).collect();
+        assert_eq!(keys, ["unread"], "empty groups left out");
     }
 }

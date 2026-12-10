@@ -34,7 +34,8 @@ pub struct State {
     /// it, a check that finds none would turn Wi-Fi on at every wake.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub woke_wifi: Option<u64>,
-    /// Why the last attempt failed, in plain words. Cleared by a success.
+    /// Why the last attempt failed, as the app's code for it (older files
+    /// hold an English sentence). Cleared by a success.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
     /// The newest release a verified manifest has named. A signed but older

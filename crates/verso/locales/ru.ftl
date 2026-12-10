@@ -11,7 +11,6 @@ action-done = Готово
 action-ok = ОК
 action-reset-default = Сбросить по умолчанию
 action-save = Сохранить
-common-and-sep = { " " }и{ " " }
 common-cancel = Отмена
 common-cancelling = Отмена…
 common-close = Закрыть
@@ -180,14 +179,16 @@ update-err-manifest = Данные о выпуске повреждены.
 update-err-unsigned = Выпуск не подписан ключом Verso, поэтому был отклонён.
 update-err-stale = Сервер предложил более старый выпуск, чем раньше, поэтому он был отклонён.
 update-err-unread = Не удалось прочитать записи обновлений Verso. Попробуйте через минуту.
+update-err-unknown = Последняя проверка не удалась.
 update-status-checking = Проверка…
-update-status-tried-prefix = Попытка { $when }:{ " " }
-update-status-last-checked-suffix = { " " }Последняя проверка: { $when }.
-update-status-error = { $tried }{ $error }{ $checked }
-update-status-checked-suffix = { " " }Проверено { $when }.
-update-status-skipped-suffix = { " " }Вы пропустили эту версию.
-update-status-available = Доступна Verso { $version }, размер { $size }.{ $skipped }{ $checked }
-update-status-up-to-date = Установлена последняя версия.{ $checked }
+update-status-error-tried = Проверка { $tried } не удалась. { $error }
+update-status-error-checked = { $error } Последняя успешная проверка: { $checked }.
+update-status-error-tried-checked = Проверка { $tried } не удалась. { $error } Последняя успешная проверка: { $checked }.
+update-status-available = Доступна Verso { $version }, размер { $size }.
+update-status-available-checked = Доступна Verso { $version }, размер { $size }. Проверено { $checked }.
+update-status-available-skipped = Доступна Verso { $version }, размер { $size }. Вы пропустили эту версию.
+update-status-available-skipped-checked = Доступна Verso { $version }, размер { $size }. Вы пропустили эту версию. Проверено { $checked }.
+update-status-up-to-date = Установлена последняя версия. Проверено { $checked }.
 update-status-never-checked = Ещё не проверялось.
 update-dl-title-wifi-off = Wi-Fi выключен
 update-dl-title-not-connected = Wi-Fi не подключён
@@ -510,19 +511,30 @@ ko-import-done-both =
     }
 ko-import-partial-progress =
     { $total ->
-        [one] прогресс { $done } из { $total } книги
-        [few] прогресс { $done } из { $total } книг
-        [many] прогресс { $done } из { $total } книг
-       *[other] прогресс { $done } из { $total } книг
+        [one] Импортировано: прогресс { $done } из { $total } книги
+        [few] Импортировано: прогресс { $done } из { $total } книг
+        [many] Импортировано: прогресс { $done } из { $total } книг
+       *[other] Импортировано: прогресс { $done } из { $total } книг
     }
 ko-import-partial-highlights =
-    { $total ->
-        [one] выделения { $done } из { $total } книги
-        [few] выделения { $done } из { $total } книг
-        [many] выделения { $done } из { $total } книг
-       *[other] выделения { $done } из { $total } книг
+    { $highlights-total ->
+        [one] Импортировано: выделения { $highlights-done } из { $highlights-total } книги
+        [few] Импортировано: выделения { $highlights-done } из { $highlights-total } книг
+        [many] Импортировано: выделения { $highlights-done } из { $highlights-total } книг
+       *[other] Импортировано: выделения { $highlights-done } из { $highlights-total } книг
     }
-ko-import-partial-summary = Импортировано: { $parts }
+ko-import-partial-both =
+    { $total ->
+        [one] Импортировано: прогресс { $done } из { $total } книги
+        [few] Импортировано: прогресс { $done } из { $total } книг
+        [many] Импортировано: прогресс { $done } из { $total } книг
+       *[other] Импортировано: прогресс { $done } из { $total } книг
+    } и { $highlights-total ->
+        [one] выделения { $highlights-done } из { $highlights-total } книги
+        [few] выделения { $highlights-done } из { $highlights-total } книг
+        [many] выделения { $highlights-done } из { $highlights-total } книг
+       *[other] выделения { $highlights-done } из { $highlights-total } книг
+    }
 ko-import-empty = Прогресс и выделения KOReader не найдены.
 ko-import-empty-note = KOReader хранит прогресс и выделения каждой книги в папке .sdr рядом с книгой.
 ko-import-found-progress =
@@ -802,8 +814,8 @@ about-interval-3s = 3 с
 about-model = Модель
 about-firmware = Прошивка
 about-uptime = Время работы
-about-ram-est = { " " }(прибл.)
-about-ram-pair = { $avail } / { $total } МБ{ $est }
+about-ram-pair = { $avail } / { $total } МБ
+about-ram-pair-est = { $avail } / { $total } МБ (прибл.)
 about-ram-free-total = ОЗУ своб. / всего
 about-verso-ram = ОЗУ Verso
 about-storage-free-total = Память своб. / всего
@@ -1113,16 +1125,22 @@ sleep-fit-search = Масштаб картинки сна
 sleep-background = Фон
 sleep-background-search = Фон картинки сна
 sleep-background-note = Виден сквозь прозрачные области и поля при режиме «Вместить». «Прозрачный» оставляет последний экран.
-sleep-pictures-none-ready = Нет готовых картинок: показывается обложка книги
-sleep-pictures-ready =
-    { $count ->
-        [one] { $count } картинка готова
-        [few] { $count } картинки готовы
-        [many] { $count } картинок готово
-       *[other] { $count } картинок готово
-    }
-sleep-pictures-skipped-suffix = , { $count } пропущено
-sleep-pictures-note = { $ready }{ $skipped }. { $folder }
+sleep-pictures-note =
+    { $ready ->
+        [0] Нет готовых картинок: показывается обложка книги
+        [one] { $ready } картинка готова
+        [few] { $ready } картинки готовы
+        [many] { $ready } картинок готово
+       *[other] { $ready } картинок готово
+    }. { $folder }
+sleep-pictures-note-skipped =
+    { $ready ->
+        [0] Нет готовых картинок: показывается обложка книги
+        [one] { $ready } картинка готова
+        [few] { $ready } картинки готовы
+        [many] { $ready } картинок готово
+       *[other] { $ready } картинок готово
+    }, пропущено: { $skipped }. { $folder }
 sleep-kw-show = заставка, обложка, картинки
 sleep-kw-cover-fill = обложка, масштаб
 sleep-kw-order = порядок, случайно
@@ -1156,8 +1174,8 @@ updates-summary-auto = автопроверка
 updates-summary-manual = проверка вручную
 updates-button = Обновить
 updates-card-download = Загрузка { $size }
-updates-card-skipped-suffix = { " " }· Пропущено
-updates-card-checked-suffix = { " " }· Проверено { $when }
+updates-card-download-skipped = Загрузка { $size } · Пропущено
+updates-card-download-checked = Загрузка { $size } · Проверено { $when }
 updates-dev-on = Режим разработчика включён
 updates-dev-off = Режим разработчика выключен
 updates-dev-off-restart = Режим разработчика выключен. Перезагрузите { $device }, чтобы экран снова засыпал.
@@ -1693,7 +1711,7 @@ stats-calendar-landscape-note = { $duration } · { $days } дн.
 stats-calendar-tap-hint = Нажмите на день для сессий
 stats-cell-hours-min = { $hours }ч{ $minutes }
 stats-chart-days-read = Прочитано за { $days }
-stats-chart-goal-suffix = { $read } · цель { $goal }
+stats-chart-days-read-goal = Прочитано за { $days } · цель { $goal }
 stats-compact-min = { $minutes }м
 stats-daily-goal-heading = Ежедневная цель чтения
 stats-daily-goal-label = Цель на день
@@ -2200,10 +2218,10 @@ book-details-author = Автор: { $author }
 book-details-file = Файл: { $path }
 book-details-language = Язык: { $language }
 book-details-metadata-error = Ошибка метаданных: { $error }
-book-details-pinned-to-home = (закреплена на главной)
-book-details-removed-from-home = (убрана с главной)
 book-details-series = Серия: { $series }
-book-details-status = Статус: { $status }{ $tag }
+book-details-status = Статус: { $status }
+book-details-status-pinned = Статус: { $status } (закреплена на главной)
+book-details-status-removed = Статус: { $status } (убрана с главной)
 book-details-title = О книге
 book-stats-days-read = Дней чтения: { $days }
 book-stats-first-read = Первое чтение: { $date }

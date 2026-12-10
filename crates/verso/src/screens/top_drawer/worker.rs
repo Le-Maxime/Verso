@@ -56,7 +56,7 @@ impl DrawerWorker {
     }
 
     /// Failures since the last call, to show as toasts.
-    pub fn take_errors(&self) -> Vec<&'static str> {
+    pub fn take_errors(&self) -> Vec<NetError> {
         let mut errors = std::mem::take(&mut self.lock().errors);
         errors.extend(self.wifi.take_errors());
         errors
@@ -141,7 +141,7 @@ impl DrawerWorker {
             log::error!("starting the Bluetooth thread: {e:#}");
             let mut shared = self.lock();
             shared.state.bluetooth_pending = None;
-            shared.errors.push("Couldn't switch Bluetooth");
+            shared.errors.push(NetError::BluetoothSwitch);
         }
         true
     }
@@ -176,7 +176,7 @@ impl DrawerWorker {
                     let mut shared = self.lock();
                     let s = &mut shared.state;
                     (s.probing, s.wifi_pending, s.ssh_pending) = (false, None, None);
-                    shared.errors.push("Couldn't switch Wi-Fi or SSH");
+                    shared.errors.push(NetError::WifiOrSsh);
                     return;
                 }
             }
@@ -216,7 +216,7 @@ fn switch_bluetooth(ops: &dyn NetOps, shared: &Mutex<Shared>, waker: &Waker, mut
             continue;
         }
         if result.is_err() {
-            shared.errors.push(if on { "Couldn't turn Bluetooth on" } else { "Couldn't turn Bluetooth off" });
+            shared.errors.push(if on { NetError::BluetoothOn } else { NetError::BluetoothOff });
         }
         let s = &mut shared.state;
         s.bluetooth_pending = None;
@@ -256,7 +256,7 @@ fn run_jobs(ops: &dyn NetOps, wifi: &wifi::Keeper, shared: &Mutex<Shared>, waker
                     && let Err(e) = ops.ssh_stop()
                 {
                     log::error!("stopping SSH before Wi-Fi off: {e:#}");
-                    error = Some("Couldn't stop SSH. Wi-Fi left on.");
+                    error = Some(NetError::SshStopWifiLeftOn);
                 } else {
                     // The keeper shows it pending from here on.
                     wifi.set_manual(false);
@@ -275,7 +275,7 @@ fn run_jobs(ops: &dyn NetOps, wifi: &wifi::Keeper, shared: &Mutex<Shared>, waker
                 let result = if on { ops.ssh_start(&hostname) } else { ops.ssh_stop() };
                 let error = result.err().map(|e| {
                     log::error!("SSH server: {e:#}");
-                    if on { "Couldn't start SSH" } else { "Couldn't stop SSH" }
+                    if on { NetError::SshStart } else { NetError::SshStop }
                 });
                 let ssh = ops.ssh_status();
                 wifi.keep(ssh::SSH_HOLD, ssh.running);

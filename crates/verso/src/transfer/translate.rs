@@ -8,10 +8,10 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 
-use super::Activity;
 use super::http::{Body, Response};
 use super::upload::{ActivitySink, err, read_json};
-use crate::online::translate::{deepl_tier, parse_deepl_key};
+use super::{Activity, SettingChange};
+use crate::online::translate::{KeyError, deepl_tier, parse_deepl_key};
 use crate::store::{Settings, Store, TranslateProvider};
 
 const MAX_BODY: usize = 1024;
@@ -54,24 +54,21 @@ impl Translate {
         let parsed_key = match update.api_key {
             Some(raw_key) => match parse_deepl_key(&raw_key) {
                 Ok(parsed) => Some(parsed),
-                Err(msg) => return err(400, msg),
+                Err(why) => return err(400, key_error(why)),
             },
             None => None,
         };
-        let mut activity_label = None;
+        let mut change = None;
         let mut updated = None;
         if let Err(e) = self.store.update_settings(|settings| {
             if let Some(parsed) = parsed_key {
-                activity_label = Some(if parsed.is_some() {
-                    "DeepL API key saved".to_owned()
-                } else {
-                    "DeepL API key removed".to_owned()
-                });
+                change =
+                    Some(if parsed.is_some() { SettingChange::DeepLKeySaved } else { SettingChange::DeepLKeyRemoved });
                 settings.deepl_api_key = parsed;
             }
             if let Some(provider) = update.provider {
-                if activity_label.is_none() && settings.translate_provider != provider {
-                    activity_label = Some(format!("Translate: {}", provider.service_name()));
+                if change.is_none() && settings.translate_provider != provider {
+                    change = Some(SettingChange::TranslateProvider(provider));
                 }
                 settings.translate_provider = provider;
             }
@@ -86,8 +83,8 @@ impl Translate {
             settings.translate_provider,
             settings.deepl_api_key.is_some()
         );
-        if let Some(label) = activity_label {
-            self.activity.push(Activity::Setting { label });
+        if let Some(change) = change {
+            self.activity.push(Activity::Setting(change));
         }
         Response::json(200, &self.state(&settings))
     }
@@ -114,6 +111,14 @@ fn key_hint(key: &str) -> String {
     }
     let tail: String = chars[chars.len() - 4..].iter().collect();
     format!("{tail}{suffix}")
+}
+
+/// What the web app says about a refused key (it is in English).
+fn key_error(why: KeyError) -> &'static str {
+    match why {
+        KeyError::TooLong => "API key is too long.",
+        KeyError::Invalid => "That doesn’t look like a DeepL API key.",
+    }
 }
 
 #[cfg(test)]

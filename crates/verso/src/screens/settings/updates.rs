@@ -107,14 +107,15 @@ impl UpdatesPage {
         let text_w = (rect.w - 2 * pad_x - button_w - gap_x).max(0);
         let title = l10n.fmt("updates-summary-available", &[("version", offer.version.to_string().into())]);
         let size = format::file_size(offer.download, l10n);
-        let mut sub = l10n.fmt("updates-card-download", &[("size", size.into())]);
-        if self.status.state.is_skipped(&offer.version) {
-            sub.push_str(&l10n.t("updates-card-skipped-suffix"));
+        let sub = if self.status.state.is_skipped(&offer.version) {
+            l10n.fmt("updates-card-download-skipped", &[("size", size.into())])
         } else if let Some(at) = self.status.state.checked {
             let when = format::since_unix(at, LocalDateTime::at(update::unix_now()), l10n)
                 .unwrap_or_else(|| l10n.t("sync-ago-earlier").into_owned());
-            sub.push_str(&l10n.fmt("updates-card-checked-suffix", &[("when", when.into())]));
-        }
+            l10n.fmt("updates-card-download-checked", &[("size", size.into()), ("when", when.into())])
+        } else {
+            l10n.fmt("updates-card-download", &[("size", size.into())])
+        };
         let title_h = text.measure(&title, t.button, Some(text_w as f32)).1.ceil() as i32;
         let sub_h = text.measure(&sub, t.small.gray(INK2), Some(text_w as f32)).1.ceil() as i32;
         let text_gap = t.mm(0.6);

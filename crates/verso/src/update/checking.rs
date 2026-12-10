@@ -225,7 +225,7 @@ impl Updates {
             }
             Err(e) => {
                 log::warn!("update check failed after {:?}: {e:?}", started.elapsed());
-                inner.state.record_failure(e.plain(), now);
+                inner.state.record_failure(e.failure().code(), now);
                 true
             }
             Ok((manifest, outcome)) => {

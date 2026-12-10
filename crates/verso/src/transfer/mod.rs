@@ -103,7 +103,16 @@ pub enum Activity {
     Received { name: String, folder: String },
     Deleted { name: String },
     Dictionary { name: String },
-    Setting { label: String },
+    Setting(SettingChange),
+}
+
+/// A setting the web app changed, for the activity list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SettingChange {
+    SyncLogin,
+    DeepLKeySaved,
+    DeepLKeyRemoved,
+    TranslateProvider(crate::store::TranslateProvider),
 }
 
 /// What the screen shows.

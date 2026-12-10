@@ -8,7 +8,7 @@ use std::borrow::Cow;
 
 use fluent_bundle::FluentValue;
 use verso_update::Error as ReleaseError;
-use verso_update::check::{ModuleRefusal, Refusal};
+use verso_update::check::ModuleRefusal;
 
 use crate::annotations::{Color, Style};
 use crate::clock::LocalDateTime;
@@ -20,11 +20,13 @@ use crate::library::groups::{Browse, Group, ReadingStatus};
 use crate::library::language::DetectedLanguage;
 use crate::library::sort::Sort;
 use crate::net::FetchError;
+use crate::online::translate::KeyError;
 use crate::page_layout::BarItem;
+use crate::platform::{NetError, ssh};
 use crate::store::AutoRotate;
-use crate::sync::SyncError;
+use crate::sync::{AddressError, SyncError};
 use crate::update::download::{DownloadError, MIN_BATTERY};
-use crate::update::{CheckError, Status};
+use crate::update::{CheckError, CheckFailure, Status};
 
 const SHORT_MONTH_KEYS: [&str; 12] = [
     "month-short-1",
@@ -93,19 +95,13 @@ pub fn reading_status_name(status: ReadingStatus, l10n: L10n) -> Cow<'static, st
     l10n.t(key)
 }
 
-/// Localized display name of a library group (status buckets and unknown author).
+/// A library group's name: the Status groups and Unknown author are worded
+/// here, the others named by their books.
 pub fn group_display_name<'a>(browse: Browse, group: &'a Group, l10n: L10n) -> Cow<'a, str> {
-    if browse == Browse::Status {
-        let status = match group.key.as_str() {
-            "reading" => Some(ReadingStatus::Reading),
-            "unread" => Some(ReadingStatus::Unread),
-            "finished" => Some(ReadingStatus::Finished),
-            "did-not-finish" => Some(ReadingStatus::DidNotFinish),
-            _ => None,
-        };
-        if let Some(status) = status {
-            return reading_status_name(status, l10n);
-        }
+    if browse == Browse::Status
+        && let Some(status) = ReadingStatus::from_key(&group.key)
+    {
+        return reading_status_name(status, l10n);
     }
     if browse == Browse::Authors && group.key.is_empty() {
         return l10n.t("library-unknown-author");
@@ -314,28 +310,34 @@ pub fn series_label(meta: &Metadata, l10n: L10n) -> Option<String> {
 
 /// Settings update-check error explanation.
 pub fn check_error_plain(error: &CheckError, l10n: L10n) -> String {
-    match error {
-        CheckError::WifiOff => l10n.t("update-err-wifi-off").into_owned(),
-        CheckError::NotConnected => l10n.t("update-err-not-connected").into_owned(),
-        CheckError::NoConnection => l10n.t("update-err-no-connection").into_owned(),
-        CheckError::Fetch(FetchError::Timeout) => l10n.t("update-err-timeout").into_owned(),
-        CheckError::Fetch(FetchError::Unreachable(_)) => l10n.t("update-err-unreachable").into_owned(),
-        CheckError::Fetch(FetchError::Tls(_)) => {
-            l10n.fmt("update-err-tls", &[("device", crate::platform::device_name().into())])
+    check_failure(error.failure(), l10n)
+}
+
+/// A failed update check, as `state.json` remembers it.
+pub fn check_failure(failure: CheckFailure, l10n: L10n) -> String {
+    let key = match failure {
+        CheckFailure::Tls => {
+            return l10n.fmt("update-err-tls", &[("device", crate::platform::device_name().into())]);
         }
-        CheckError::Fetch(FetchError::Status(404)) => l10n.t("update-err-not-found").into_owned(),
-        CheckError::Fetch(FetchError::Status(code)) => l10n.fmt("update-err-http-status", &[("code", (*code).into())]),
-        CheckError::Fetch(FetchError::TooLarge(_)) => l10n.t("update-err-too-large").into_owned(),
-        CheckError::Fetch(FetchError::Insecure(_)) => l10n.t("update-err-insecure").into_owned(),
-        CheckError::Fetch(FetchError::Other(_)) => l10n.t("update-err-fetch-other").into_owned(),
-        CheckError::Release(ReleaseError::NoKeys) => l10n.t("update-err-no-keys").into_owned(),
-        CheckError::Release(ReleaseError::UnsupportedFormat(_))
-        | CheckError::Refused(Refusal::NeedsNewerApp { .. }) => l10n.t("update-err-needs-newer").into_owned(),
-        CheckError::Release(ReleaseError::Manifest(_)) => l10n.t("update-err-manifest").into_owned(),
-        CheckError::Release(_) => l10n.t("update-err-unsigned").into_owned(),
-        CheckError::Refused(Refusal::Stale { .. }) => l10n.t("update-err-stale").into_owned(),
-        CheckError::Unread => l10n.t("update-err-unread").into_owned(),
-    }
+        CheckFailure::Status(code) => return l10n.fmt("update-err-http-status", &[("code", code.into())]),
+        CheckFailure::WifiOff => "update-err-wifi-off",
+        CheckFailure::NotConnected => "update-err-not-connected",
+        CheckFailure::NoConnection => "update-err-no-connection",
+        CheckFailure::Timeout => "update-err-timeout",
+        CheckFailure::Unreachable => "update-err-unreachable",
+        CheckFailure::NotFound => "update-err-not-found",
+        CheckFailure::TooLarge => "update-err-too-large",
+        CheckFailure::Insecure => "update-err-insecure",
+        CheckFailure::Download => "update-err-fetch-other",
+        CheckFailure::NoKeys => "update-err-no-keys",
+        CheckFailure::NeedsNewer => "update-err-needs-newer",
+        CheckFailure::Manifest => "update-err-manifest",
+        CheckFailure::Unsigned => "update-err-unsigned",
+        CheckFailure::Stale => "update-err-stale",
+        CheckFailure::Unread => "update-err-unread",
+        CheckFailure::Unknown => "update-err-unknown",
+    };
+    l10n.t(key).into_owned()
 }
 
 /// Summary line shown under the version in Updates settings.
@@ -346,46 +348,36 @@ pub fn update_status_note(status: &Status, now: Option<LocalDateTime>, l10n: L10
     if let Some(problem) = &status.problem {
         return check_error_plain(problem, l10n);
     }
-    let when = |at: u64| since_unix(at, now, l10n).unwrap_or_default();
+    let when = |at: u64| FluentValue::from(since_unix(at, now, l10n).unwrap_or_default());
     let s = &status.state;
     if let Some(error) = &s.error {
-        let tried = s
-            .attempted
-            .map(|at| l10n.fmt("update-status-tried-prefix", &[("when", when(at).into())]))
-            .unwrap_or_default();
-        let checked = s
-            .checked
-            .map(|at| l10n.fmt("update-status-last-checked-suffix", &[("when", when(at).into())]))
-            .unwrap_or_default();
-        return l10n.fmt(
-            "update-status-error",
-            &[("tried", tried.into()), ("error", error.as_str().into()), ("checked", checked.into())],
-        );
-    }
-    let checked =
-        s.checked.map(|at| l10n.fmt("update-status-checked-suffix", &[("when", when(at).into())])).unwrap_or_default();
-    if let Some(offer) = s.available.as_ref().filter(|o| o.version > status.current) {
-        let skipped = if s.is_skipped(&offer.version) {
-            l10n.t("update-status-skipped-suffix").into_owned()
-        } else {
-            String::new()
+        let error = check_failure(CheckFailure::parse(error), l10n);
+        let (key, mut args) = match (s.attempted, s.checked) {
+            (None, None) => return error,
+            (Some(tried), None) => ("update-status-error-tried", vec![("tried", when(tried))]),
+            (None, Some(checked)) => ("update-status-error-checked", vec![("checked", when(checked))]),
+            (Some(tried), Some(checked)) => {
+                ("update-status-error-tried-checked", vec![("tried", when(tried)), ("checked", when(checked))])
+            }
         };
-        let version = offer.version.to_string();
-        let size = file_size(offer.download, l10n);
-        return l10n.fmt(
-            "update-status-available",
-            &[
-                ("version", version.into()),
-                ("size", size.into()),
-                ("skipped", skipped.into()),
-                ("checked", checked.into()),
-            ],
-        );
+        args.push(("error", error.into()));
+        return l10n.fmt(key, &args);
     }
-    if s.checked.is_some() {
-        l10n.fmt("update-status-up-to-date", &[("checked", checked.into())])
-    } else {
-        l10n.t("update-status-never-checked").into_owned()
+    if let Some(offer) = s.available.as_ref().filter(|o| o.version > status.current) {
+        let key = match (s.is_skipped(&offer.version), s.checked.is_some()) {
+            (false, false) => "update-status-available",
+            (false, true) => "update-status-available-checked",
+            (true, false) => "update-status-available-skipped",
+            (true, true) => "update-status-available-skipped-checked",
+        };
+        let mut args =
+            vec![("version", offer.version.to_string().into()), ("size", file_size(offer.download, l10n).into())];
+        args.extend(s.checked.map(|at| ("checked", when(at))));
+        return l10n.fmt(key, &args);
+    }
+    match s.checked {
+        Some(at) => l10n.fmt("update-status-up-to-date", &[("checked", when(at))]),
+        None => l10n.t("update-status-never-checked").into_owned(),
     }
 }
 
@@ -502,49 +494,42 @@ pub fn sync_error(error: &SyncError, l10n: L10n) -> String {
     }
 }
 
-/// Localized sync server address validation error.
-pub fn sync_address_error(raw: &'static str, l10n: L10n) -> Cow<'static, str> {
-    match raw {
-        "An address can’t contain spaces" => l10n.t("sync-addr-spaces"),
-        "Start the address with https:// or http://" => l10n.t("sync-addr-scheme"),
-        _ => Cow::Borrowed(raw),
-    }
+/// Why a typed sync server address was refused.
+pub fn sync_address_error(why: AddressError, l10n: L10n) -> Cow<'static, str> {
+    l10n.t(match why {
+        AddressError::Spaces => "sync-addr-spaces",
+        AddressError::Scheme => "sync-addr-scheme",
+    })
 }
 
-/// Localized DeepL API key validation error.
-pub fn deepl_key_error(raw: &'static str, l10n: L10n) -> Cow<'static, str> {
-    match raw {
-        "API key is too long." => l10n.t("translate-key-too-long"),
-        "That doesn’t look like a DeepL API key." => l10n.t("translate-key-invalid"),
-        _ => Cow::Borrowed(raw),
-    }
+/// Why a typed DeepL API key was refused.
+pub fn deepl_key_error(why: KeyError, l10n: L10n) -> Cow<'static, str> {
+    l10n.t(match why {
+        KeyError::TooLong => "translate-key-too-long",
+        KeyError::Invalid => "translate-key-invalid",
+    })
 }
 
-/// Localized drawer / Wi-Fi / SSH background worker toast error.
-pub fn net_error(raw: &'static str, l10n: L10n) -> Cow<'static, str> {
-    match raw {
-        "Couldn't turn Wi-Fi off" => l10n.t("net-err-wifi-off"),
-        "Couldn't turn Wi-Fi on" => l10n.t("net-err-wifi-on"),
-        "Couldn't switch Bluetooth" => l10n.t("net-err-bluetooth-switch"),
-        "Couldn't turn Bluetooth on" => l10n.t("net-err-bluetooth-on"),
-        "Couldn't turn Bluetooth off" => l10n.t("net-err-bluetooth-off"),
-        "Couldn't switch Wi-Fi or SSH" => l10n.t("net-err-wifi-ssh"),
-        "Couldn't stop SSH. Wi-Fi left on." => l10n.t("net-err-ssh-stop-wifi-on"),
-        "Couldn't start SSH" => l10n.t("net-err-ssh-start"),
-        "Couldn't stop SSH" => l10n.t("net-err-ssh-stop"),
-        _ => Cow::Borrowed(raw),
-    }
+/// A failed Wi-Fi, Bluetooth or SSH switch.
+pub fn net_error(error: NetError, l10n: L10n) -> Cow<'static, str> {
+    l10n.t(match error {
+        NetError::WifiOff => "net-err-wifi-off",
+        NetError::WifiOn => "net-err-wifi-on",
+        NetError::BluetoothSwitch => "net-err-bluetooth-switch",
+        NetError::BluetoothOn => "net-err-bluetooth-on",
+        NetError::BluetoothOff => "net-err-bluetooth-off",
+        NetError::WifiOrSsh => "net-err-wifi-ssh",
+        NetError::SshStopWifiLeftOn => "net-err-ssh-stop-wifi-on",
+        NetError::SshStart => "net-err-ssh-start",
+        NetError::SshStop => "net-err-ssh-stop",
+    })
 }
 
-/// Localized SSH unavailability reason.
-pub fn ssh_unavailable(raw: &'static str, l10n: L10n) -> Cow<'static, str> {
-    if raw.contains("dropbear") {
-        let path = if raw.contains(".adds") { ".adds/verso/bin/dropbear" } else { "verso/bin/dropbear" };
-        Cow::Owned(l10n.fmt("ssh-not-installed", &[("path", path.into())]))
-    } else if raw.contains("authorized_keys") {
-        let path = if raw.contains(".adds") { ".adds/verso/ssh/authorized_keys" } else { "verso/ssh/authorized_keys" };
-        Cow::Owned(l10n.fmt("ssh-no-keys", &[("path", path.into())]))
-    } else {
-        Cow::Borrowed(raw)
-    }
+/// Why the SSH server can't start, with the file to add over USB.
+pub fn ssh_unavailable(why: ssh::Unavailable, l10n: L10n) -> String {
+    let (key, path) = match why {
+        ssh::Unavailable::NotInstalled => ("ssh-not-installed", ssh::Unavailable::BINARY),
+        ssh::Unavailable::NoKeys => ("ssh-no-keys", ssh::Unavailable::KEYS),
+    };
+    l10n.fmt(key, &[("path", path.into())])
 }

@@ -554,11 +554,12 @@ impl Chart {
         let title = self.title(l10n);
         cx.section_label(&title, header);
         // The meta gives way, the goal first, where the chart is narrow.
-        let read = l10n.fmt("stats-chart-days-read", &[("days", days(self.days_read, l10n).into())]);
+        let days_read = days(self.days_read, l10n);
+        let read = l10n.fmt("stats-chart-days-read", &[("days", days_read.as_str().into())]);
         let goal = self.goal_mins().map(|goal| {
             l10n.fmt(
-                "stats-chart-goal-suffix",
-                &[("read", read.as_str().into()), ("goal", short_mins(goal, l10n).into())],
+                "stats-chart-days-read-goal",
+                &[("days", days_read.as_str().into()), ("goal", short_mins(goal, l10n).into())],
             )
         });
         let room = header.w - t.mm(2.0) - cx.text.width(&title.to_uppercase(), t.section).ceil() as i32;

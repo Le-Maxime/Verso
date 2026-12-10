@@ -15,7 +15,7 @@ use crate::geom::Rect;
 use crate::gfx::{HAlign, Icon};
 use crate::i18n::L10n;
 use crate::platform::{RefreshMode, Waker};
-use crate::screens::format::{check_error_plain, file_size};
+use crate::screens::format::{self, check_error_plain, file_size};
 use crate::screens::get_dictionaries::GetDictionaries;
 use crate::screens::update::{UpdateScreen, sheet};
 use crate::screens::{Action, EventCx, Screen};
@@ -24,7 +24,7 @@ use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK, INK_FILL, INK2, LINE, PAPER, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
 use crate::ui::widgets::{Button, ButtonKind, Pager, PagerEvent, Sheet, TopBar};
-use crate::update::{self, Job, Status, Updates};
+use crate::update::{self, CheckFailure, Job, Status, Updates};
 
 /// The line under a module's name. Its description is in the sheet: it
 /// would fit in some rows and not others.
@@ -171,7 +171,7 @@ impl DownloadsScreen {
             return check_error_plain(problem, l10n);
         }
         if let Some(error) = &self.status.state.error {
-            return error.clone();
+            return format::check_failure(CheckFailure::parse(error), l10n);
         }
         l10n.t("downloads-note").into_owned()
     }

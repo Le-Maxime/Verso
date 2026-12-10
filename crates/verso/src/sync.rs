@@ -234,12 +234,21 @@ pub fn password_key(password: &str) -> String {
     Md5::digest(password.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// Why [`parse_address`] refused an address.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AddressError {
+    /// Spaces or control characters.
+    Spaces,
+    /// No `https://` or `http://` (or nothing after it).
+    Scheme,
+}
+
 /// A typed or pasted server address, trimmed; an empty one clears it. It
 /// needs its scheme, and holds no spaces or control characters.
-pub fn parse_address(typed: &str) -> Result<String, &'static str> {
+pub fn parse_address(typed: &str) -> Result<String, AddressError> {
     let address = typed.trim();
     if address.chars().any(|c| c.is_whitespace() || c.is_control()) {
-        return Err("An address can’t contain spaces");
+        return Err(AddressError::Spaces);
     }
     let scheme = ["https://", "http://"]
         .into_iter()
@@ -247,7 +256,7 @@ pub fn parse_address(typed: &str) -> Result<String, &'static str> {
     match scheme {
         _ if address.is_empty() => Ok(String::new()),
         Some(s) if address.len() > s.len() => Ok(address.to_owned()),
-        _ => Err("Start the address with https:// or http://"),
+        _ => Err(AddressError::Scheme),
     }
 }
 

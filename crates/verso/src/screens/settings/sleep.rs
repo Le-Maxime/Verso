@@ -168,20 +168,14 @@ fn choice_index<T: PartialEq>(list: &[(T, Cow<'static, str>)], value: T) -> usiz
 /// The note under Show for pictures: how many are ready and skipped, and where they go.
 fn sleep_note(ready: usize, skipped: usize, l10n: L10n) -> String {
     let folder = sleep_folder_note(l10n);
-    let ready_s = if ready == 0 {
-        l10n.t("sleep-pictures-none-ready").into_owned()
+    if skipped == 0 {
+        l10n.fmt("sleep-pictures-note", &[("ready", ready.into()), ("folder", folder.as_ref().into())])
     } else {
-        l10n.count("sleep-pictures-ready", ready)
-    };
-    let skipped_s = if skipped == 0 {
-        String::new()
-    } else {
-        l10n.fmt("sleep-pictures-skipped-suffix", &[("count", skipped.into())])
-    };
-    l10n.fmt(
-        "sleep-pictures-note",
-        &[("ready", ready_s.into()), ("skipped", skipped_s.into()), ("folder", folder.as_ref().into())],
-    )
+        l10n.fmt(
+            "sleep-pictures-note-skipped",
+            &[("ready", ready.into()), ("skipped", skipped.into()), ("folder", folder.as_ref().into())],
+        )
+    }
 }
 
 #[cfg(test)]

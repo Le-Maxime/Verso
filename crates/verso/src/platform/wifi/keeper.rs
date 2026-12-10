@@ -39,7 +39,7 @@ use std::time::{Duration, Instant};
 use anyhow::Result;
 
 use super::Link;
-use crate::platform::Waker;
+use crate::platform::{NetError, Waker};
 
 /// How long Wi-Fi stays on after the last hold is dropped, so a second
 /// lookup doesn't wait for a reconnect.
@@ -180,7 +180,7 @@ pub(super) struct Core {
     /// Automatic mode: Wi-Fi joined a network for a hold, since `take_joined`.
     joined: bool,
     /// Failures of switches the reader asked for, to show as toasts.
-    pub(super) errors: Vec<&'static str>,
+    pub(super) errors: Vec<NetError>,
     /// Automatic mode was turned off: the restore marker goes.
     forget_launch_state: bool,
     /// `Radio::off_in_sleep`: a sleep turns Wi-Fi off with Automatic mode
@@ -305,11 +305,11 @@ impl Core {
                 self.turned_on = true;
                 self.off_at = Some(now + GRACE);
                 if !std::mem::replace(&mut self.off_failed, true) {
-                    self.errors.push("Couldn't turn Wi-Fi off");
+                    self.errors.push(NetError::WifiOff);
                 }
             }
             if asked {
-                self.errors.push(if on { "Couldn't turn Wi-Fi on" } else { "Couldn't turn Wi-Fi off" });
+                self.errors.push(if on { NetError::WifiOn } else { NetError::WifiOff });
             }
         }
     }
@@ -604,7 +604,7 @@ impl Keeper {
     }
 
     /// Failures of switches the reader asked for, since the last call.
-    pub fn take_errors(&self) -> Vec<&'static str> {
+    pub fn take_errors(&self) -> Vec<NetError> {
         std::mem::take(&mut self.shared.lock().errors)
     }
 
