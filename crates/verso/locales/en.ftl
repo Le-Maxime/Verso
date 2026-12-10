@@ -1811,7 +1811,7 @@ stats-tab-overview = Overview
 stats-thousands-sep = ,
 stats-title = Reading stats
 stats-under-min-short = <1m
-stats-untimed-finished = Marked finished, but no reading time was recorded in Verso.
+stats-untimed-finished = Marked finished. No reading time was recorded in Verso (imported or finished earlier).
 stats-untimed-finished-on = Marked finished on { $date }. No reading time was recorded in Verso (imported or finished earlier).
 stats-untitled = Untitled
 stats-zero-mins = 0 min
@@ -2260,20 +2260,20 @@ book-status-rereading = re-reading { $percent }%
 home-card-library = Library
 home-card-stats = Reading stats
 home-card-stats-short = Stats
-home-choose-folders = Choose library folders
+home-choose-folders = Choose folders
 home-continue-reading = Continue reading
 home-crash-details = Details
-home-crash-help = If you report an issue, attach this file.
-home-crash-notice = Verso closed unexpectedly last time.
+home-crash-help = Copy it with Wi-Fi transfer → Files → Reports (or over USB) and attach it to a bug report. For full device details, use Settings → Help → Create problem report.
+home-crash-notice = Verso closed unexpectedly. A report was saved.
 home-crash-saved-to = A problem report was saved to:
 home-crash-title = Verso closed unexpectedly
 home-finding-books = Finding your books
 home-finding-books-ellipsis = Finding your books…
-home-folder-missing = A library folder isn't available
+home-folder-missing = Verso can't find your library folder. It may have been renamed, moved or deleted.
 home-no-books = No books yet. Verso reads EPUB, PDF, FB2, comic, Markdown and text files.
 home-open-library-prompt = Open a book from Library to start reading
 home-recent-heading = Recent books
-home-send-books = Send books from computer
+home-send-books = Send books over Wi-Fi
 home-start-reading = Start reading
 home-stats-none-week = None this week
 home-stats-none-yet = No reading yet
@@ -2306,12 +2306,12 @@ library-action-synopsis = Synopsis
 library-action-unpin = Unpin from Home
 library-add-books-hint = Add books, then tap Refresh.
 library-clash-apply-all = Apply to remaining
-library-clash-book = A book named “{ $name }” is already in this folder.
+library-clash-book = “{ $name }” or its KOReader data already exists here.
 library-clash-file = “{ $name }” already exists here.
 library-clash-folder = A folder named “{ $name }” already exists here.
 library-clash-keep-both = Keep both
 library-clash-skip = Skip
-library-clash-title = Already here
+library-clash-title = Name already taken
 library-count-items =
     { $count ->
         [one] 1 item
@@ -2327,8 +2327,8 @@ library-count-results =
         [one] 1 result
        *[other] { $count } results
     }
-library-counting-folder = Counting what is inside…
-library-counting-selection = Counting the selection…
+library-counting-folder = Counting folder contents…
+library-counting-selection = Counting selected items…
 library-create-button = Create
 library-delete-book-body = “{ $title }” and its reading progress will be removed from this device.
 library-delete-book-error = Couldn't delete the book: { $error }
@@ -2358,7 +2358,7 @@ library-deleted-partial-header = Deleted { $deleted } of { $total }:
 library-deleted-sidecars-stayed = Deleted, but their KOReader data stayed behind:
 library-deleting = Deleting…
 library-deleting-items = Deleting { $items }…
-library-deletion-incomplete-title = Deletion didn't finish
+library-deletion-incomplete-title = Deletion incomplete
 library-empty = Empty
 library-empty-books = No books yet
 library-empty-folder = This folder is empty
@@ -2414,13 +2414,13 @@ library-marked-unfinished = Marked unfinished
 library-marking-progress = Marking “{ $name }”…
 library-missing-folders-line1 =
     { $count ->
-        [1] Library folder not found: { $paths }
-       *[other] Library folders not found: { $paths }
+        [1] Verso can't find the library folder { $paths }. It may have been renamed, moved or deleted.
+       *[other] Verso can't find the library folders { $paths }. They may have been renamed, moved or deleted.
     }
 library-missing-folders-line2 =
     { $count ->
-        [1] Check the folder or choose another in Settings → Library.
-       *[other] Check the folders or choose others in Settings → Library.
+        [1] Choose your folders again, or tap Refresh if it's back.
+       *[other] Choose your folders again, or tap Refresh if they're back.
     }
 library-move-cancelled =
     { $skipped ->
@@ -2432,12 +2432,12 @@ library-move-failed-header =
         [0] Moved { $moved } of { $total } before it stopped.
        *[other] Moved { $moved } of { $total } ({ $skipped } skipped) before it stopped.
     }
-library-move-incomplete-title = Move didn't finish
+library-move-incomplete-title = Move incomplete
 library-move-partial-toast = Moved { $moved } of { $total } before it stopped
 library-moved-items =
     { $skipped ->
         [0] Moved { $items }
-       *[other] Moved { $items }, { $skipped } skipped
+       *[other] Moved { $items } · { $skipped } skipped
     }
 library-new-folder-title = New folder
 library-no-books-found-in = No books found in { $paths }.
@@ -2453,7 +2453,7 @@ library-pinned = Pinned to Home
 library-removed-from-home = Removed from Home
 library-rename-button = Rename
 library-rename-folder-title = Rename folder
-library-row-dnf = Did not finish
+library-row-dnf = DNF
 library-save-choices-error = Couldn't save the sort and view: { $error }
 library-save-nav-error = Couldn't save library navigation: { $error }
 library-save-status-error = Couldn't save book status: { $error }
@@ -2475,7 +2475,7 @@ library-selection-count =
     }
 library-selection-moving = Moving { $items }
 library-selection-word = selected
-library-starts-with = Starts with: { $start }
+library-starts-with = Starts with { $start }
 library-synopsis-empty = This book has no synopsis
 library-synopsis-empty-sheet = This book has no synopsis.
 library-synopsis-error = Couldn't read the synopsis: { $error }

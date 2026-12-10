@@ -263,7 +263,7 @@ reader-bar-pages-left =
 reader-bar-time-left-chapter = { $time } до конца главы
 reader-bar-time-left-book = { $time } до конца книги
 annotation-style-highlight = Выделение
-annotation-style-underline = Черта
+annotation-style-underline = Подчёркн.
 annotation-style-strikethrough = Зачёркивание
 color-yellow = Жёлтый
 color-orange = Оранжевый
@@ -324,10 +324,10 @@ update-dl-title-already-removed = Уже удалено
 update-dl-title-stopped = Загрузка остановлена
 update-dl-title-save = Не удалось сохранить обновление
 update-dl-title-cancelled = Обновление отменено
-update-dl-err-wifi-off = Включите Wi-Fi в Настройки → Wi-Fi и передача и попробуйте снова.
+update-dl-err-wifi-off = Включите Wi-Fi в разделе Настройки → Wi-Fi и передача и попробуйте снова.
 update-dl-err-not-connected = Wi-Fi включён, но сеть ещё не подключена. Попробуйте через минуту.
-update-dl-err-manifest = Данные релиза повреждены, ничего не загружено. Попробуйте позже.
-update-dl-err-unsigned = Релиз не подписан ключом Verso, загрузка отменена.
+update-dl-err-manifest = Данные о выпуске повреждены, ничего не загружено. Попробуйте позже.
+update-dl-err-unsigned = Выпуск не подписан ключом Verso, ничего не загружено.
 update-dl-err-low-battery = Заряд батареи { $percent }%. Зарядите устройство до { $min }% или подключите зарядку для обновления.
 update-dl-err-no-space = Для обновления нужно ещё { $size } свободного места на { $device }. Удалите часть книг и попробуйте снова.
 update-dl-err-disk-full = Память { $device } заполнилась во время загрузки. Удалите часть книг и попробуйте снова.
@@ -337,7 +337,7 @@ update-dl-err-module-update-first = Для этой загрузки нужна 
 update-dl-err-module-installed = Этот компонент уже установлен.
 update-dl-err-module-unknown = Этот компонент больше не предлагается.
 update-dl-err-not-installed = Этот компонент не установлен.
-update-dl-err-network = Загрузка прервана. Повторите попытку для продолжения.
+update-dl-err-network = Загрузка прервана. Повторите попытку, чтобы продолжить.
 update-dl-err-damaged = Загруженное обновление повреждено, изменения не внесены. Попробуйте позже.
 update-dl-err-storage = Не удалось сохранить обновление в память { $device }.
 update-dl-err-cancelled = Обновление отменено.
@@ -359,7 +359,7 @@ dict-dl-err-storage = Не удалось сохранить словарь: { $
 dict-dl-err-not-installed = Этот словарь не установлен.
 dict-dl-err-cancelled = Отменено.
 sync-err-unauthorized = Неверный логин или пароль
-sync-err-forbidden = Сервер отклонил доступ
+sync-err-forbidden = Сервер отказал в доступе
 sync-err-too-many-requests = Сервер перегружен
 sync-err-status = Сервер ответил: { $code }
 sync-err-network = Не удалось связаться с сервером: { $error }
@@ -389,7 +389,7 @@ exit-title = Выйти из Verso?
 exit-button = Выйти
 exit-message = Вы вернётесь на главный экран { $device }.
 exit-ssh-title = SSH всё ещё работает
-exit-ssh-message = SSH продолжит работать после закрытия Verso. Остановите его, чтобы закрыть подключения, или выйдите так.
+exit-ssh-message = SSH продолжит работать после закрытия Verso. Остановите его, чтобы закрыть удалённые подключения, или выйдите, оставив его работать.
 exit-ssh-stopping = Остановка SSH…
 exit-stop-and-exit = Остановить и выйти
 exit-stop-ssh-failed = Не удалось остановить SSH. Попробуйте снова или выберите «Выйти».
@@ -397,7 +397,7 @@ usb-title = Подключён USB
 usb-message =
     { $device ->
         [Kindle] Verso оставляет книги доступными во время зарядки. Выйдите, чтобы передать книги с компьютера.
-       *[other] Verso оставляет книги доступными во время зарядки. Выйдите в { $device }, чтобы подключиться к компьютеру.
+       *[other] Verso оставляет книги доступными во время зарядки. Выйдите в { $device }, чтобы подключиться к компьютеру и передать книги.
     }
 usb-exit-button =
     { $device ->
@@ -415,7 +415,7 @@ report-sheet-body =
     Сохранено в:
     verso/reports/{ $filename }
 
-    Скопируйте через Передачу по Wi-Fi → Файлы → Отчёты (или по USB) и приложите к сообщению об ошибке. Названия книг удалены.
+    Скопируйте его через передачу по Wi-Fi (Файлы → Отчёты) или по USB и приложите к сообщению об ошибке. Названия книг удалены.
 screenshot-countdown =
     { $count ->
         [one] Снимок экрана через { $count } секунду — нажмите для отмены
@@ -442,7 +442,7 @@ untested-message = Verso ещё не тестировался на { $model }. �
 developer-title = Разработчик
 developer-keep-awake = Не засыпать
 developer-keep-awake-note = Не засыпать в простое до перезагрузки { $device }. Кнопка питания и обложка не усыпляют устройство.
-developer-keep-awake-error = Не удалось изменить режим бодрствования
+developer-keep-awake-error = Не удалось переключить режим «Не засыпать»
 
 ## Top Drawer & Rotation
 
@@ -455,9 +455,9 @@ tile-settings = Настройки
 tile-sleep = Сон
 tile-exit = Выйти
 tile-report = Отчёт
-tile-page-animation = Анимация
-tile-swap-page-buttons = Кнопки
-tile-sync = Синхр.
+tile-page-animation = Анимация перелистывания
+tile-swap-page-buttons = Поменять кнопки листания
+tile-sync = Синхронизация
 tile-screenshot = Снимок
 tile-about = О Verso
 drawer-turning-on = Включение…
@@ -509,7 +509,7 @@ contents-loading = Загрузка оглавления…
 contents-empty = В этой книге нет оглавления
 contents-count-in = Учитывать в прогрессе
 contents-leave-out = Исключить из прогресса
-contents-page-position = с. { $label }
+contents-page-position = стр. { $label }
 footnote-title = Примечание
 footnote-title-numbered = Примечание { $label }
 footnote-go-to = Перейти
@@ -536,12 +536,13 @@ folder-library-uses = Библиотека теперь использует «{
 folder-save-library-error = Не удалось сохранить папки библиотеки
 folder-picker-title = Добавить папку
 folder-open-error = Не удалось открыть эту папку.
-folder-up-to = Вверх в { $folder }
+folder-up-to = Наверх: { $folder }
 folder-no-subfolders = Нет подпапок
-folder-choice-no-books = На этом { $device } пока нет книг. Verso открывает EPUB, PDF, FB2, TXT, комиксы и Markdown, но не AZW3, KFX или MOBI. Передайте книги по Wi-Fi.
+folder-choice-no-books = На этом { $device } пока нет книг. Verso открывает EPUB, PDF, FB2, TXT, комиксы и Markdown, но не AZW3, KFX или MOBI. Передайте книги по Wi-Fi с компьютера.
 folder-choice-loose-cap = Более 1000 книг в корне { $device } вне папок — Verso там не ищет. Переместите их в папку по USB или через «Файлы» в передаче по Wi-Fi.
 folder-choice-loose =
     { $count ->
+        [1] { $count } книга в корне { $device } вне папок — Verso там не ищет. Переместите её в папку по USB или через «Файлы» в передаче по Wi-Fi.
         [one] { $count } книга в корне { $device } вне папок — Verso там не ищет. Переместите их в папку по USB или через «Файлы» в передаче по Wi-Fi.
         [few] { $count } книги в корне { $device } вне папок — Verso там не ищет. Переместите их в папку по USB или через «Файлы» в передаче по Wi-Fi.
         [many] { $count } книг в корне { $device } вне папок — Verso там не ищет. Переместите их в папку по USB или через «Файлы» в передаче по Wi-Fi.
@@ -597,7 +598,7 @@ ko-import-failed = Не удалось импортировать из KOReader.
 ko-import-save-failed =
     { $imported }, но не удалось сохранить: { $error }.
 
-    Запустите импорт снова для завершения.
+    Запустите импорт ещё раз, чтобы перенести остальное.
 ko-import-scanning = Чтение данных KOReader…
 ko-import-scanning-progress = Чтение данных KOReader… { $done } из { $total }
 ko-import-importing-progress = Импорт прогресса… { $done } из { $total }
@@ -617,13 +618,7 @@ ko-import-done-highlights =
         [many] Импортированы выделения KOReader для { $count } книг
        *[other] Импортированы выделения KOReader для { $count } книг
     }
-ko-import-done-both =
-    { $progress ->
-        [one] Импортирован прогресс KOReader для { $progress } книги и выделения для { $highlights }
-        [few] Импортирован прогресс KOReader для { $progress } книг и выделения для { $highlights }
-        [many] Импортирован прогресс KOReader для { $progress } книг и выделения для { $highlights }
-       *[other] Импортирован прогресс KOReader для { $progress } книг и выделения для { $highlights }
-    }
+ko-import-done-both = Импортировано из KOReader: прогресс — { $progress } кн., выделения — { $highlights } кн.
 ko-import-partial-progress =
     { $total ->
         [one] Импортировано: прогресс { $done } из { $total } книги
@@ -708,7 +703,7 @@ ko-import-dnf-only =
         [many] { "    " }{ $count } брошено
        *[other] { "    " }{ $count } брошено
     }
-ko-import-finished-and-dnf = { "    " }{ $finished } прочитано, { $dnf } брошено
+ko-import-finished-and-dnf = { "    " }прочитано: { $finished }, брошено: { $dnf }
 ko-import-hl-count =
     { $count ->
         [one] { $count } выделение
@@ -732,27 +727,27 @@ ko-import-bm-count =
     }
 ko-import-with-highlights =
     { $books ->
-        [one] { $books } кн.: { $kinds }
-        [few] { $books } кн.: { $kinds }
-        [many] { $books } кн.: { $kinds }
-       *[other] { $books } кн.: { $kinds }
+        [one] { $books } кн. с новыми выделениями: { $kinds }
+        [few] { $books } кн. с новыми выделениями: { $kinds }
+        [many] { $books } кн. с новыми выделениями: { $kinds }
+       *[other] { $books } кн. с новыми выделениями: { $kinds }
     }
 ko-import-unreadable =
     { $count ->
-        [one] Ошибка ({ $count }): { $names }
-        [few] Ошибка ({ $count }): { $names }
-        [many] Ошибка ({ $count }): { $names }
-       *[other] Ошибка ({ $count }): { $names }
+        [one] Ошибка чтения ({ $count }): { $names }
+        [few] Ошибка чтения ({ $count }): { $names }
+        [many] Ошибка чтения ({ $count }): { $names }
+       *[other] Ошибка чтения ({ $count }): { $names }
     }
 ko-import-unreadable-more =
     { $count ->
-        [one] Ошибка ({ $count }): { $names } (+{ $more })
-        [few] Ошибка ({ $count }): { $names } (+{ $more })
-        [many] Ошибка ({ $count }): { $names } (+{ $more })
-       *[other] Ошибка ({ $count }): { $names } (+{ $more })
+        [one] Ошибка чтения ({ $count }): { $names } (+{ $more })
+        [few] Ошибка чтения ({ $count }): { $names } (+{ $more })
+        [many] Ошибка чтения ({ $count }): { $names } (+{ $more })
+       *[other] Ошибка чтения ({ $count }): { $names } (+{ $more })
     }
 ko-import-note-up-to-date = Нечего импортировать: в Verso уже есть всё это.
-ko-import-note-one-way = Файлы KOReader не изменяются.
+ko-import-note-one-way = Импорт односторонний: KOReader не меняется.
 
 ## Updates, Rollback & What's New
 
@@ -793,15 +788,15 @@ rollback-reason-hang = Приложение не открылось за две 
 rollback-reason-interrupted = Запуск был дважды прерван, например перезагрузкой.
 rollback-reason-install = Не удалось установить файлы обновления.
 rollback-reason-other = Загрузчик сообщил причину: «{ $reason }».
-rollback-new-version = новая версия
+rollback-new-version = Новая версия
 rollback-previous-version = предыдущей версии
 rollback-download-undone = Изменение загрузок отменено
-rollback-module-requested = Изменение загрузок отменено по вашему запросу. Версия ({ $version }) остаётся установленной.
-rollback-module-failed = Verso не запустилась после изменения загрузок, поэтому оно было отменено. Версия ({ $version }) остаётся установленной.
+rollback-module-requested = Изменение загрузок отменено по вашему запросу. { $version } по-прежнему установлена.
+rollback-module-failed = Verso не запустилась после изменения загрузок, поэтому оно отменено. { $version } по-прежнему установлена.
 rollback-title-previous = Возврат к предыдущей версии
 rollback-title-version = Возврат к Verso { $version }
 rollback-summary-requested = Verso вернулась к { $version } по вашему запросу.
-rollback-summary-failed = Не удалось запустить { $from }, поэтому выполнен откат к { $to }.
+rollback-summary-failed = { $from } не запустилась, поэтому Verso вернулась к { $to }.
 rollback-wont-offer-again = Версия { $version } больше не будет предлагаться.
 whats-new-from = С версии Verso { $version }
 whats-new-updated-title = Обновлено до Verso { $version }
@@ -814,7 +809,7 @@ settings-search-placeholder = Поиск в настройках
 settings-no-match = Ничего не найдено
 settings-save-failed = Не удалось сохранить: { $what }
 settings-summary-lookup = Перевод: { $translate }
-settings-summary-help = Настройка, отчёты об ошибках и об устройстве
+settings-summary-help = Настройка, отчёты об ошибках и сведения об устройстве
 settings-summary-about = Модель, память, хранилище и процессор
 settings-page-about = Об этом { $device }
 settings-page-reading = Чтение
@@ -836,7 +831,7 @@ settings-page-progress-bars = Шкалы прогресса
 settings-page-top-drawer = Верхняя шторка
 settings-page-keyboard-layouts = Раскладки клавиатуры
 settings-page-text = Текст
-settings-page-page-layout = Разметка страницы
+settings-page-page-layout = Макет страницы
 settings-page-pages = Страницы
 settings-page-tap-zones = Зоны нажатия
 settings-page-highlights = Выделения
@@ -854,7 +849,7 @@ settings-short-sync-options = Параметры синхр.
 settings-kw-display = экран, дисплей, ориентация
 settings-kw-library = книги, папки, расположение
 settings-kw-lookup = словари, перевод, поиск
-settings-kw-wifi = сеть, передача, беспроводная
+settings-kw-wifi = wi-fi, вай-фай, сеть, передача, беспроводная
 settings-kw-updates = обновления, версия
 settings-kw-help = помощь, отчёт, поддержка
 settings-kw-dark-mode = тёмная, ночь, инверсия
@@ -879,7 +874,7 @@ settings-kw-sync-server = сервер, синхронизация, логин, 
 settings-kw-sync-options = синхронизация, интервал, wi-fi, батарея, пробуждение
 settings-kw-about = устройство, память, версия, модель, процессор
 settings-what-auto-rotate = автоповорот
-settings-what-auto-wifi = Автоматический Wi-Fi
+settings-what-auto-wifi = автоматический Wi-Fi
 settings-what-corner-tap = нажатие в угол
 settings-what-dark-mode = тёмная тема
 settings-what-deepl-key = API-ключ DeepL
@@ -889,7 +884,7 @@ settings-what-folder-previews = превью папок
 settings-what-hanging = висячая пунктуация
 settings-what-highlight-colour = цвет выделения
 settings-what-highlight-style = стиль выделения
-settings-what-home = главная
+settings-what-home = главный экран
 settings-what-interface-font = шрифт интерфейса
 settings-what-keyboard-layouts = раскладки клавиатуры
 settings-what-koreader = прогресс KOReader
@@ -898,7 +893,7 @@ settings-what-notes-progress = исключение примечаний
 settings-what-orientation = ориентация
 settings-what-page-animation = анимация перелистывания
 settings-what-page-buttons = кнопки листания
-settings-what-page-layout = разметка страницы
+settings-what-page-layout = макет страницы
 settings-what-page-numbers = нумерация страниц
 settings-what-page-refresh = обновление экрана
 settings-what-progress-bars = шкалы прогресса
@@ -960,8 +955,8 @@ advanced-shaping-full = Полный
 advanced-shaping-light = Лёгкий
 advanced-shaping-full-note = HarfBuzz с лигатурами («fi», «Th») и полной поддержкой сложных письменностей (арабский, хинди). Самая медленная вёрстка.
 advanced-shaping-light-note = HarfBuzz с кернингом без лигатур: вёрстка на 10–30% быстрее, а сложные письменности автоматически используют полный режим. По умолчанию.
-advanced-shaping-freetype-note = Простейший рендеринг. Книги верстаются в ~3 раза быстрее, но без лигатур, а интервалы и переносы могут быть грубее.
-advanced-summary-shaping = шейпинг: { $shaping }
+advanced-shaping-freetype-note = Простейшая обработка текста. Книги верстаются примерно в 3 раза быстрее, но без лигатур, а интервалы и переносы могут быть грубее.
+advanced-summary-shaping = обработка текста: { $shaping }
 advanced-summary-hanging = висячая пунктуация
 advanced-summary-confirm-exit = подтверждение выхода
 advanced-summary-developer = режим разработчика
@@ -972,7 +967,7 @@ advanced-next-book = Оба параметра применяются со сл�
 advanced-confirm-exit = Подтверждать выход
 advanced-confirm-exit-note = Спрашивать перед закрытием Verso и об остановке SSH, если он запущен.
 advanced-developer = Разработчик
-advanced-kw-shaping = лигатуры, шрифты, рендеринг
+advanced-kw-shaping = лигатуры, шрифты, обработка текста, рендеринг
 advanced-kw-hanging = типографика, пунктуация, поля
 advanced-kw-confirm-exit = выход, закрытие, ssh
 advanced-kw-developer = отладка, разработчик
@@ -980,37 +975,37 @@ advanced-kw-developer = отладка, разработчик
 ## Settings: Dark Mode & Display & Interface
 
 dark-preset-fewer-flashes = Реже вспышки
-dark-preset-fewer-flashes-note = Без полных обновлений. На страницах и картинках могут оставаться следы.
+dark-preset-fewer-flashes-note = Без полных обновлений. На страницах и картинках накапливаются шлейфы.
 dark-preset-balanced = Баланс
 dark-preset-balanced-note = Обновляется как светлая тема, а на картинках — только изменённые области. По умолчанию.
 dark-preset-less-ghosting = Чище экран
-dark-preset-less-ghosting-note = Обновление каждые 12 страниц, на главах и картинках. Минимум следов.
-dark-preset-custom = Свои
+dark-preset-less-ghosting-note = Обновление каждые 12 страниц, в начале глав и на картинках. Меньше всего шлейфов.
+dark-preset-custom = Свой
 dark-preset-custom-note = Своя комбинация. Нажмите на профиль, чтобы сбросить.
 dark-use = Тёмная тема
 dark-preset = Профиль
 dark-preset-search = Профиль тёмной темы
 dark-full-refresh = Полное обновление
-dark-refresh-as-light = Так же
+dark-refresh-as-light = Как обычно
 dark-refresh-every-6 = 6
 dark-refresh-every-12 = 12
 dark-refresh-every-24 = 24
 dark-refresh-never = Нет
 dark-full-refresh-search = Полное обновление в тёмной теме
-dark-chapter-flash = Обновлять на главах
-dark-chapter-flash-search = Обновлять на начале глав в тёмной теме
+dark-chapter-flash = Обновлять в начале глав
+dark-chapter-flash-search = Обновлять в начале глав в тёмной теме
 dark-pictures = Картинки и обложки
 dark-pictures-no-flash = Без вспышки
-dark-pictures-changed = Только область
-dark-pictures-full = Полное
+dark-pictures-changed = Изменённое
+dark-pictures-full = Целиком
 dark-pictures-search = Картинки и обложки в тёмной теме
 dark-kw-use = тёмная, ночь
-dark-kw-refresh = шлейфы, обновление
+dark-kw-refresh = шлейфы, обновление, вспышка
 dark-kw-pictures = картинки, вспышка, обложки
 display-auto-rotate-portrait = Автоповорот: книжный
 display-auto-rotate-landscape = Автоповорот: альбомный
 display-summary-no-refresh = без полного обновления
-display-summary-refresh-every-page = полное обновление каждой стр.
+display-summary-refresh-every-page = полное обновление на каждой стр.
 display-summary-refresh-every-pages =
     { $count ->
         [one] полное обновление каждые { $count } стр.
@@ -1025,10 +1020,10 @@ display-full-refresh = Полное обновление экрана
 display-refresh-every-page = Каждая
 display-full-refresh-note = Убирает шлейфы. Главы и картинки обновляются всегда.
 display-page-animation = Анимация перелистывания
-display-page-animation-note = Плавное смахивание при перелистывании.
+display-page-animation-note = Страница сдвигается в сторону при перелистывании.
 display-kw-orientation = поворот, ориентация
 display-kw-auto-rotate = датчик, автоповорот, ориентация
-display-kw-flash = обновление, шлейфы
+display-kw-flash = обновление, шлейфы, вспышка
 display-kw-animation = анимация, перелистывание
 interface-font-not-found = { $font } не найден, используется Inter
 interface-kw-keyboard = язык, клавиатура, раскладка
@@ -1042,7 +1037,7 @@ drawer-tile-bluetooth-note = Включить или выключить Bluetoot
 drawer-tile-ssh-note = Доступ разработчика по Wi-Fi
 drawer-tile-dark-note = Включить или выключить тёмную тему
 drawer-tile-orientation-note = Повернуть экран
-drawer-tile-refresh-note = Очистить экран от следов
+drawer-tile-refresh-note = Очистить экран от шлейфов
 drawer-tile-transfer-note = Книги и файлы из браузера
 drawer-tile-settings-note = Все настройки
 drawer-tile-sleep-note = Как кнопка питания
@@ -1186,7 +1181,7 @@ pages-summary-notes-skipped = примечания пропускаются
 pages-numbers = Нумерация страниц
 pages-numbers-note = Используется в оглавлении, меню чтения, списке выделений и результатах поиска. Книжные страницы берутся от издателя, если они есть в книге.
 pages-hide-notes = Исключать примечания из прогресса
-pages-hide-notes-note = Для книг с размеченными примечаниями; в Оглавлении можно задать для одной книги.
+pages-hide-notes-note = Для книг с размеченными примечаниями; в оглавлении можно задать для одной книги.
 pages-skip-hidden = Пропускать скрытые разделы при листании
 pages-skip-hidden-note = При листании основного текста примечания вне прогресса пропускаются.
 pages-kw-numbers = страницы, нумерация
@@ -1198,7 +1193,7 @@ reading-summary-bookmark-corner = закладка в углу
 reading-summary-koreader = проверка KOReader
 reading-summary-sync = синхронизация
 reading-swap-buttons = Поменять кнопки листания
-reading-swap-buttons-note = Кнопки перелистывания меняются местами.
+reading-swap-buttons-note = Кнопки листания меняются местами.
 reading-koreader = Проверять прогресс KOReader
 reading-koreader-note = При открытии книги предлагать более новую позицию из KOReader.
 reading-kw-sync = синхронизация, сервер
@@ -1228,7 +1223,7 @@ sleep-bg-transparent = Прозрачный
 sleep-bg-white = Белый
 sleep-bg-black = Чёрный
 sleep-cover-note = Обложка текущей или последней книги. Для своих картинок выберите «Картинки».
-sleep-folder-note = Поместите PNG или JPEG в verso/sleep по USB или через Передачу по Wi-Fi → Файлы → Заставки.
+sleep-folder-note = Поместите картинки PNG или JPEG в папку verso/sleep по USB или через передачу по Wi-Fi (Файлы → Заставки).
 sleep-show = Показывать
 sleep-show-search = Экран сна показывает
 sleep-cover-fill = Растянуть обложку на экран
@@ -1267,9 +1262,9 @@ sleep-kw-background = фон, прозрачный
 translate-summary-deepl-tier = DeepL ({ $tier })
 translate-summary-deepl-no-key = DeepL (нет ключа)
 translate-note-google = Google Переводчик работает сразу без настройки.
-translate-note-google-with-key = Активен Google Переводчик. Сохранённый ключ DeepL { $tier } сохранён на случай переключения обратно.
-translate-note-deepl-with-key = Используется сохранённый API-ключ DeepL { $tier }. Языки, не поддерживаемые DeepL, переводятся через Google.
-translate-note-deepl-no-key = API-ключ DeepL не сохранён — используется Google Переводчик. Вставьте ключ в Передача по Wi-Fi → Перевод.
+translate-note-google-with-key = Google Переводчик активен. Сохранённый ключ DeepL { $tier } останется, если вы вернётесь к DeepL.
+translate-note-deepl-with-key = Используется сохранённый API-ключ DeepL { $tier }. Языки, которые DeepL не поддерживает, переводит Google Переводчик.
+translate-note-deepl-no-key = API-ключ DeepL не сохранён — используется Google Переводчик. Вставьте ключ через передачу по Wi-Fi (раздел «Перевод»).
 translate-enter-key = Введите API-ключ DeepL
 translate-deepl-key = API-ключ DeepL
 translate-type-key = Ввести ключ
@@ -1281,16 +1276,16 @@ translate-remove-key = Удалить ключ
 translate-remove-key-search = Удалить ключ DeepL
 translate-wifi-transfer = Передача по Wi-Fi
 translate-key-removed = API-ключ DeepL удалён
-translate-kw-provider = переводчик, deepl, google
+translate-kw-provider = перевод, переводчик, deepl, google
 translate-kw-key = ключ, токен
 translate-kw-transfer = вставить, ключ
 updates-summary-available = Доступна Verso { $version }
 updates-summary-auto = автопроверка
 updates-summary-manual = проверка вручную
 updates-button = Обновить
-updates-card-download = Загрузка { $size }
-updates-card-download-skipped = Загрузка { $size } · Пропущено
-updates-card-download-checked = Загрузка { $size } · Проверено { $when }
+updates-card-download = Размер: { $size }
+updates-card-download-skipped = Размер: { $size } · Пропущено
+updates-card-download-checked = Размер: { $size } · Проверено { $when }
 updates-dev-on = Режим разработчика включён
 updates-dev-off = Режим разработчика выключен
 updates-dev-off-restart = Режим разработчика выключен. Перезагрузите { $device }, чтобы экран снова засыпал.
@@ -1316,20 +1311,20 @@ wifi-summary-auto = авто
 wifi-note-turning-on = Включение…
 wifi-note-turning-off = Выключение…
 wifi-note-checking = Проверка Wi-Fi…
-wifi-note-manual-until-sleep = Вкл до сна { $device }, затем авто.
+wifi-note-manual-until-sleep = Вкл, пока { $device } не уснёт, затем авто.
 wifi-note-auto-on = Авто. Включён, пока нужен.
 wifi-note-auto-off = Авто. Выключен, пока не понадобится.
 wifi-note-on-ssh = Вкл. Выключение Wi-Fi также остановит SSH.
 wifi-note-on-saved = Вкл. Использует сети из настроек { $device }.
 wifi-note-off = Выкл. Включите для использования сохранённой сети.
-wifi-note-unknown = Не удалось прочитать статус Wi-Fi. Переоткройте настройки.
+wifi-note-unknown = Не удалось прочитать статус Wi-Fi. Закройте и снова откройте настройки.
 wifi-auto-note-available = Включает Wi-Fi при необходимости и выключает через 3 минуты.
 wifi-auto-note-later = Включится при следующем запуске Verso.
 wifi-auto-label = Автоматический Wi-Fi
 wifi-transfer = Передача по Wi-Fi
 wifi-section-developers = Для разработчиков
 wifi-ssh-label = SSH-сервер
-wifi-kw-wifi = сеть, интернет
+wifi-kw-wifi = wi-fi, вай-фай, сеть, интернет
 wifi-kw-auto = авто, сеть
 wifi-kw-transfer = передача, загрузка
 wifi-kw-ssh = терминал, разработчики
@@ -1337,11 +1332,9 @@ ssh-note-starting = Запуск…
 ssh-note-stopping = Остановка…
 ssh-note-port-keys = Порт { $port }, вход только по ключу
 ssh-note-host-ip =
-    ssh -p { $port } root@{ $host }.local
-    или root@{ $ip }. Продолжает работать после закрытия Verso.
+    ssh -p { $port } root@{ $host }.local или root@{ $ip }. Продолжает работать после закрытия Verso. Выключите SSH, чтобы экономить заряд.
 ssh-note-ip =
-    ssh -p { $port } root@{ $ip }
-    Продолжает работать после закрытия Verso.
+    ssh -p { $port } root@{ $ip } Продолжает работать после закрытия Verso. Выключите SSH, чтобы экономить заряд.
 ssh-note-waiting-wifi = Вкл. Ожидание подключения Wi-Fi…
 ssh-note-no-wifi-connection = Вкл, но Wi-Fi не подключён. Проверьте сеть в настройках { $device }.
 ssh-note-no-network = Вкл, но нет сети. Включите Wi-Fi для подключения.
@@ -1367,7 +1360,7 @@ sync-ago-hours =
        *[other] { $count } часов назад
     }
 sync-ago-earlier = ранее
-sync-note-wrong-login = Неверный логин или пароль. Автосинхронизация приостановлена до смены данных.
+sync-note-wrong-login = Неверный логин или пароль. Автосинхронизация приостановлена, пока вы не измените данные входа.
 sync-note-synced = Синхронизировано: { $when }.
 sync-note-unreachable = Сервер недоступен. Попытка: { $when }.
 sync-note-error = { $error }. Попытка: { $when }.
@@ -1375,19 +1368,19 @@ sync-note-idle = Отправляет новые позиции и провер�
 sync-now = Синхронизировать
 sync-label = Синхронизация
 sync-search = Синхронизация
-sync-off-note = Продолжайте чтение с того же места на телефоне или другом устройстве через сервер BookOrbit или KOReader.
+sync-off-note = Продолжайте чтение с того же места на телефоне, в веб-читалке или на другой электронной книге через сервер синхронизации BookOrbit или KOReader.
 sync-check-server = Проверять сервер
 sync-send-position = Отправлять позицию
 sync-kw-sync = синхронизация, позиция, сервер
 sync-kw-check = проверка, синхронизация
 sync-kw-send = отправка, синхронизация
-sync-kw-actions = синхронизировать, проверить
+sync-kw-actions = синхронизировать, проверить, отправить
 sync-http-warning = Сервер не зашифрован: ваш логин и позиции могут быть перехвачены в сети.
 sync-koreader-note = Публичный сервер KOReader. Сначала создайте аккаунт в KOReader.
 sync-server-login-missing = { $server } · логин не задан
 sync-username = Логин
 sync-password = Пароль
-sync-test-connection = Проверить
+sync-test-connection = Проверить соединение
 sync-server-address-heading = Адрес сервера
 sync-enter-password = Введите пароль
 sync-server-search = Сервер синхронизации
@@ -1429,15 +1422,15 @@ sync-opt-wifi-never = Wi-Fi никогда
 sync-opt-wifi-always = Wi-Fi всегда
 sync-opt-default = По умолчанию
 sync-opt-check-open = Проверять при открытии книги
-sync-opt-check-wake = Проверять при пробуждении { $device }
+sync-opt-check-wake = Проверять, когда { $device } просыпается
 sync-opt-check-manual-note = Используется, пока «Проверять сервер» в режиме «Авто».
 sync-opt-both-checks-off-note = Если оба выключены, проверка работает вручную (только по «Синхронизировать»).
 sync-opt-send-reading = Отправлять при чтении
 sync-opt-send-every-note = Отправляет при перелистывании по истечении интервала. Закрытие и сон отправляют всегда.
 sync-opt-send-manual-note = Используется, пока «Отправлять позицию» в режиме «Авто».
-sync-opt-turn-wifi = Включать Wi-Fi для синхр.
+sync-opt-turn-wifi = Включать Wi-Fi для синхронизации
 sync-opt-wifi-auto-note = При открытии, пробуждении или закрытии книги при данном заряде или на зарядке. «Синхронизировать» включает Wi-Fi всегда.
-sync-opt-wifi-manual-note = Используется только при Автоматическом Wi-Fi (Настройки → Wi-Fi и передача).
+sync-opt-wifi-manual-note = Используется только с автоматическим Wi-Fi (Настройки → Wi-Fi и передача).
 sync-opt-kw-check-open = открытие, синхронизация
 sync-opt-kw-check-wake = пробуждение, синхронизация
 sync-opt-kw-send-every = интервал, отправка
@@ -1486,12 +1479,12 @@ dicts-no-read-error = Ошибок чтения нет.
 dicts-not-installed = Не установлено
 dicts-note-card = Карточка открывается в последнем выбранном размере: кнопка рядом с × переключает его. В альбомной ориентации «внизу» означает правую сторону.
 dicts-note-checking = Проверка словарей…
-dicts-note-empty-set = Словари не найдены. Добавьте папку или скопируйте файлы StarDict в папку dictionaries в Verso.
-dicts-note-set = Поиск идёт по пронумерованным словарям по порядку. Нажмите на кружок, чтобы включить или отключить словарь.
+dicts-note-empty-set = Словари не найдены. Добавьте папку или скопируйте файлы StarDict в папку словарей Verso (verso/dictionaries).
+dicts-note-set = Поиск идёт по словарям в порядке номеров. Нажмите на кружок, чтобы включить или отключить словарь.
 dicts-note-sets = Изменения сохраняются сразу. Нажмите на строку для настройки.
 dicts-note-warnings = При чтении некоторых папок или настроек возникли проблемы. Нажмите здесь для подробностей.
 dicts-note-wordforms = Используются для поиска начальных форм, если точной статьи нет. Нажмите на строку для подробностей.
-dicts-problems-title = Ошибки словарей
+dicts-problems-title = Проблемы со словарями
 dicts-rename = Переименовать
 dicts-rescan = Пересканировать
 dicts-retry-reading = Повторить чтение
@@ -1526,9 +1519,9 @@ dicts-wordforms-need-attention =
        *[other] { $count } требуют внимания
     }
 dicts-wordforms-none = Не установлены
-dicts-wordforms-not-installed-detail = Не установлены. Когда они доступны в релизе, словоформы для этого языка ({ $language }) можно скачать в Настройки → Обновления и загрузки → Загрузки.
+dicts-wordforms-not-installed-detail = Не установлены. Когда словоформы для этого языка ({ $language }) появятся в новом выпуске, их можно будет скачать в разделе Настройки → Обновления и загрузки → Загрузки.
 dicts-wordforms-not-used = Не используются ({ $why }): { $files }
-dicts-wordforms-offer-sub = Не установлено · Загрузка { $size }
+dicts-wordforms-offer-sub = Не установлены · Размер: { $size }
 dicts-wordforms-pack-detail = Источник: { $source }
 dicts-wordforms-row-title = Словоформы ({ $language })
 dicts-wordforms-russian-available = Доступен русский
@@ -1591,7 +1584,7 @@ lookup-msg-incomplete = Поиск неполный: некоторые слов
 lookup-msg-missing = Словари не найдены. Добавьте словарь StarDict в папку dictionaries/ и нажмите «Пересканировать» в разделе «Словари».
 lookup-msg-no-result = Определение не найдено. Измените слово выше или выберите другой набор словарей.
 lookup-msg-no-result-long = Определение не найдено. Попробуйте другой набор словарей.
-lookup-msg-read-error = Не удалось прочитать статью. Подробности в разделе «Словари».
+lookup-msg-read-error = Не удалось прочитать статью. Подробности в разделе «Словари», или выберите другой результат.
 lookup-parts-of = Части слова «{ $query }»
 lookup-picker-back = Назад
 lookup-picker-choose-set = Выбрать набор для этой книги
@@ -1649,7 +1642,7 @@ online-err-query-too-long = Ищите по несколько слов за р�
 online-err-quota = Месячный лимит символов исчерпан. Переключитесь на Google в Настройках или попробуйте позже.
 online-err-refused = Сервер ответил «{ $code }». Попробуйте позже.
 online-err-status = Сервер вернул ошибку { $code }. Попробуйте позже.
-online-err-text-too-long = Выбирайте до 4 000 символов за раз.
+online-err-text-too-long = Выделяйте до 4 000 символов за раз.
 online-err-timeout = Возможно, соединение слишком медленное.
 online-err-title-busy = Сервис { $service } перегружен
 online-err-title-connecting = Wi-Fi подключается
@@ -1668,7 +1661,7 @@ online-err-title-unreachable = Не удалось связаться с { $serv
 online-err-title-wifi-off = Wi-Fi выключен
 online-err-tls = Проверьте дату и время на { $device }, затем повторите.
 online-err-too-large = Ответ слишком большой для отображения.
-online-err-unauthorized = Проверьте API-ключ DeepL в Настройки → Словари и перевод → Перевод или вставьте его через Передачу по Wi-Fi.
+online-err-unauthorized = Проверьте API-ключ DeepL в разделе Настройки → Словари и перевод → Перевод или вставьте его через передачу по Wi-Fi.
 online-err-unreachable = Возможно, в этой сети нет доступа в интернет.
 online-err-unreadable = Не удалось прочитать ответ.
 online-err-wifi-off = Включите его в верхней шторке или в настройках { $device }, затем повторите.
@@ -1689,7 +1682,7 @@ setup-skip-setup = Пропустить
 setup-start = Начать
 setup-add-folder = Добавить папку…
 setup-welcome-subtitle = Несколько настроек перед началом. Любую можно изменить позже в Настройках.
-setup-library-intro = Verso показывает книги EPUB, PDF, FB2, комиксы, Markdown и текстовые файлы из выбранных здесь папок и их подпапок.
+setup-library-intro = Verso показывает книги EPUB, PDF, FB2, комиксы, Markdown и текстовые файлы из включённых здесь папок и их подпапок.
 setup-turning-hint-portrait = Нажмите на схему выше, чтобы попробовать. Свайп влево/вправо тоже листает.
 setup-turning-hint-landscape = Нажмите на схему слева, чтобы попробовать. Свайп влево/вправо тоже листает.
 setup-zone-back = Назад: предыдущая страница.
@@ -1701,8 +1694,8 @@ setup-gesture-menu = Нажмите в центр страницы для выз
 setup-gesture-drawer = Свайп сверху вниз — подсветка, Wi-Fi и настройки.
 setup-gesture-lookup = Удерживайте слово для поиска в словаре.
 setup-gesture-bookmark = Нажмите в правый верхний угол для закладки.
-setup-updates-every = Каждые { $hours } ч., только при включённом Wi-Fi.
-setup-ready-rerun = Повторить настройку: Настройки → Справка.
+setup-updates-every = Каждые { $hours } ч, только при включённом Wi-Fi.
+setup-ready-rerun = Повторить настройку: Настройки → Помощь.
 setup-koreader-intro = Перенесите прогресс чтения, выделения, заметки и закладки из KOReader для всех книг библиотеки.
 setup-waiting-library = Ожидание сканирования библиотеки…
 setup-page-count = { $current } из { $total }
@@ -1714,7 +1707,7 @@ transfer-restart-title = Перезапустите Verso
 transfer-restart-button = Перезапустить
 transfer-exit-button = Выйти
 transfer-restart-message = Вы изменили данные Verso по Wi-Fi. Verso читает их при запуске и до перезапуска может перезаписать изменения. Перезапустите сейчас.
-transfer-exit-message = Вы изменили данные Verso по Wi-Fi. Закройте Verso и откройте снова, чтобы применить изменения (выход не перезаписывает данные).
+transfer-exit-message = Вы изменили данные Verso по Wi-Fi. Закройте Verso и откройте снова, чтобы применить изменения; до этого Verso может их перезаписать. При выходе Verso ничего не сохраняет.
 transfer-later-toast = Verso может перезаписать изменения до перезапуска.
 transfer-restarting = Перезапуск…
 transfer-stopping = Остановка…
@@ -1747,17 +1740,17 @@ transfer-setting-translate = Перевод: { $provider }
 downloads-install = Установить
 downloads-remove = Удалить
 downloads-row-installed = Установлено · { $size }
-downloads-row-available = Загрузка { $size }
-downloads-row-update-first = Загрузка { $size } · Сначала обновите Verso
+downloads-row-available = Размер: { $size }
+downloads-row-update-first = Размер: { $size } · Сначала обновите Verso
 downloads-checking = Проверка загрузок…
 downloads-note = Установка или удаление шрифтов и словоформ перезапустит Verso. Ваши книги, настройки и позиции чтения сохранятся.
 downloads-empty-title = Загрузок пока нет
-downloads-empty-note = Дополнительные шрифты и словоформы появятся здесь, когда появятся в релизе.
+downloads-empty-note = Дополнительные шрифты и словоформы появятся здесь, когда их предложит новый выпуск.
 downloads-update-first = Сначала обновите Verso
-downloads-update-first-note = Загрузки берутся из новейшего релиза, Verso { $version }. Обновитесь в Настройки → Обновления и загрузки.
+downloads-update-first-note = Загрузки берутся из новейшего выпуска, Verso { $version }. Обновите Verso в разделе Настройки → Обновления и загрузки.
 module-remove-title = Удалить { $name }?
 module-remove-message = Verso перезапустится на главную для удаления. Файлы ({ $size }) будут удалены при следующем обновлении или загрузке.
-module-install-message = { $about }Загрузка { $download }, после установки { $unpacked }. Verso перезапустится на главную для установки.
+module-install-message = { $about }Загрузка: { $download }, после установки — { $unpacked }. Verso перезапустится на главную для установки.
 module-fonts-relayout-note = После этого книги переверстаются: недавние — в фоне, остальные — при первом открытии.
 module-blocked-remove = Запустите Verso обычным способом для удаления загрузок.
 module-blocked-install = Запустите Verso обычным способом для установки загрузок.
@@ -1777,20 +1770,20 @@ get-dicts-source = Источник: { $url }
 get-dicts-search-placeholder = Язык или словарь
 get-dicts-needs-newer = Нужна новая Verso
 get-dicts-failed = Ошибка
-get-dicts-note-fetching = Загрузка списка словарей…
+get-dicts-note-fetching = Получение списка словарей…
 get-dicts-note-stale = Показан список от { $date }. { $error }
 get-dicts-note-checking = Проверка новых словарей…
-get-dicts-note-ready = Словари устанавливаются в фоне и сразу готовы к работе. Нажмите для подробностей.
+get-dicts-note-ready = Словари устанавливаются в фоне и сразу готовы к работе. Нажмите на словарь, чтобы увидеть подробности.
 get-dicts-toast-removed = Удалено: { $name }
 get-dicts-toast-ready = { $name } готов
 get-dicts-empty-search = Подходящих словарей не найдено
 get-dicts-empty = Нет доступных словарей
 pack-sheet-installed = Установлено: { $unpacked }.
 pack-sheet-removing = Удаление ({ $unpacked }).
-pack-sheet-large = Большая загрузка: { $download }, после установки { $unpacked }. Сначала подключите зарядное устройство.
-pack-sheet-update = Обновление: загрузка { $download }, после установки { $unpacked }.
-pack-sheet-available = Загрузка { $download }, после установки { $unpacked }.
-pack-sheet-needs-newer = Требуется Verso { $version } или новее. Обновите Verso в Настройки → Обновления и загрузки.
+pack-sheet-large = Большая загрузка: { $download }, после установки — { $unpacked }. Сначала подключите зарядное устройство.
+pack-sheet-update = Обновление. Загрузка: { $download }, после установки — { $unpacked }.
+pack-sheet-available = Загрузка: { $download }, после установки — { $unpacked }.
+pack-sheet-needs-newer = Требуется Verso { $version } или новее. Обновите Verso в разделе Настройки → Обновления и загрузки.
 get-dicts-action-update = Обновить
 get-dicts-action-stop = Остановить
 
@@ -1832,7 +1825,7 @@ stats-chart-days-read-goal = Прочитано за { $days } · цель { $go
 stats-compact-min = { $minutes }м
 stats-daily-goal-heading = Ежедневная цель чтения
 stats-daily-goal-label = Цель на день
-stats-day-empty = В этот день чтение не записано.
+stats-day-empty = В этот день вы не читали.
 stats-day-summary = { $duration } · { $pages } · { $sessions }
 stats-day-title = { $weekday }, { $date }
 stats-days =
@@ -1892,7 +1885,7 @@ stats-sessions-count =
         [few] { $count } сессии
        *[many] { $count } сессий
     }
-stats-set-goal = Цель дня
+stats-set-goal = Задать цель
 stats-short-hours = { $hours }ч
 stats-short-hours-min = { $hours }ч { $minutes }м
 stats-span-all-time = Всё время
@@ -1900,7 +1893,7 @@ stats-span-month = Месяц
 stats-span-week = Неделя
 stats-span-year = Год
 stats-status-finished = Прочитана
-stats-status-rereading = Перечитываю
+stats-status-rereading = Перечитывается
 stats-streak-label = Серия
 stats-tab-books = Книги
 stats-tab-calendar = Календарь
@@ -1908,8 +1901,8 @@ stats-tab-overview = Обзор
 stats-thousands-sep = {" "}
 stats-title = Статистика чтения
 stats-under-min-short = <1м
-stats-untimed-finished = Отмечена как прочитанная, но время чтения в Verso не записано.
-stats-untimed-finished-on = Отмечена прочитанной { $date }. Время в Verso не записано (импорт или завершена ранее).
+stats-untimed-finished = Отмечена прочитанной. Время в Verso не записано: импорт или чтение до Verso.
+stats-untimed-finished-on = Отмечена прочитанной { $date }. Время в Verso не записано: импорт или чтение до Verso.
 stats-untitled = Без названия
 stats-zero-mins = 0 мин
 
@@ -1920,7 +1913,7 @@ web-book-added-as = Добавлена «{ $title }» (сохранена как
 web-book-dnf = брошена
 web-book-dnf-progress = брошена · { $percent }%
 web-book-done = прочитана
-web-book-done-rereading = прочитана · перечитываю { $percent }%
+web-book-done-rereading = прочитана · перечитывается { $percent }%
 web-book-download-title = Скачать { $name }
 web-book-finished-title = Прочитана { $date }
 web-book-invalid-header = { $name }: этот файл не является корректным { $format }. Для других файлов используйте вкладку «Файлы».
@@ -1948,7 +1941,7 @@ web-confirm-delete-link = Ссылка будет удалена с { $device } 
 web-confirm-delete-shot = Скриншот будет удалён с { $device }.
 web-confirm-delete-title = Удалить «{ $name }»?
 web-create = Создать
-web-deepl-key-hint = Бесплатные ключи (до 500 000 символов/мес на deepl.com) оканчиваются на :fx; Pro-ключи определяются автоматически. Языки без поддержки DeepL переводятся через Google. Ключ хранится только на этом { $device } и не попадает в отчёты. Страница не зашифрована — используйте только доверенную сеть.
+web-deepl-key-hint = Бесплатные ключи (до 500 000 символов в месяц на сайте deepl.com) оканчиваются на :fx; Pro-ключи определяются автоматически. Языки, которые DeepL не поддерживает, переводит Google Переводчик. Ключ хранится только на этом { $device } и не попадает в отчёты об ошибках. Страница не зашифрована, поэтому другие в сети могут прочитать ключ: вставляйте его только в доверенной сети.
 web-deepl-key-label = API-ключ DeepL
 web-deepl-key-placeholder = Вставьте API-ключ DeepL (бесплатные оканчиваются на :fx)
 web-deepl-key-removed = API-ключ DeepL удалён.
@@ -2022,7 +2015,7 @@ web-folder-create-failed = Не удалось создать папку.
 web-folder-created = Создана папка «{ $name }».
 web-folder-empty = Эта папка пуста.
 web-folder-holds = В этой папке { $files } и { $folders } ({ $size }). Всё содержимое будет удалено.
-web-folder-holds-more = В этой папке больше чем { $files } и { $folders } ({ $size }). Всё содержимое будет удалено.
+web-folder-holds-more = В этой папке больше, чем { $files } и { $folders } ({ $size }). Всё содержимое будет удалено.
 web-folder-name-placeholder = Имя папки
 web-folder-open-failed = Не удалось открыть папку.
 web-folder-readonly = Эта папка только для чтения.
@@ -2063,8 +2056,8 @@ web-needs-documents-move = На { $device } книги хранятся в па�
 web-needs-documents-rename = На { $device } книги хранятся в папке «documents»: после переименования они не будут отображаться на главном экране { $device }.
 web-needs-koreader-move = Эта папка нужна KOReader: после перемещения KOReader не запустится.
 web-needs-koreader-rename = Эта папка нужна KOReader: после переименования KOReader не запустится.
-web-needs-library-move = Это папка библиотеки Verso или она содержит её: после перемещения книги исчезнут, пока вы не добавите новый путь в Настройки → Библиотека.
-web-needs-library-rename = Это папка библиотеки Verso или она содержит её: после переименования книги исчезнут, пока вы не добавите новый путь в Настройки → Библиотека.
+web-needs-library-move = Это папка библиотеки Verso или она содержит её: после перемещения Verso не покажет её книги, пока вы не добавите новое место в разделе Настройки → Библиотека.
+web-needs-library-rename = Это папка библиотеки Verso или она содержит её: после переименования Verso не покажет её книги, пока вы не добавите новое место в разделе Настройки → Библиотека.
 web-new-folder-btn = + Новая папка
 web-new-folder-label = Имя новой папки
 web-new-name-label = Новое имя
@@ -2098,7 +2091,7 @@ web-shots-count =
         [few] { $count } скриншота
        *[many] { $count } скриншотов
     }
-web-shots-empty = Скриншотов пока нет. На { $device } нажмите плитку «Скриншот» в верхней шторке — снимок сделается через 3 секунды.
+web-shots-empty = Скриншотов пока нет. На { $device } нажмите плитку «Скриншот» в верхней шторке — снимок будет сделан через 3 секунды.
 web-signin-code-label = Код
 web-signin-connect = Подключиться
 web-signin-prompt = Введите код, показанный на вашем { $device }.
@@ -2107,8 +2100,8 @@ web-size-b = { $value } Б
 web-size-gb = { $value } ГБ
 web-size-kb = { $value } КБ
 web-size-mb = { $value } МБ
-web-status-battery = { $percent }% заряд
-web-status-battery-charging = { $percent }% заряд, зарядка
+web-status-battery = заряд { $percent }%
+web-status-battery-charging = заряд { $percent }%, заряжается
 web-status-free = { $size } свободно
 web-sync-address = Адрес сервера
 web-sync-enter-password = Сначала введите пароль.
@@ -2118,7 +2111,7 @@ web-sync-login = Вход для синхронизации прогресса
 web-sync-mode-off = Синхронизация выключена. Включите её и выберите сервер на { $device }: Настройки → Чтение → Синхронизация.
 web-sync-mode-on = Включение/выключение и выбор сервера на { $device }: Настройки → Чтение → Синхронизация.
 web-sync-password = Пароль
-web-sync-password-hint = На { $device } хранится только хэш пароля, он больше не показывается: оставьте поле пустым, чтобы сохранить текущий. Страница не зашифрована — вводите данные только в доверенной сети.
+web-sync-password-hint = На { $device } хранится только хэш пароля, сам пароль больше не показывается: оставьте поле пустым, чтобы сохранить текущий. Страница не зашифрована, поэтому другие в сети могут прочитать данные входа: вводите их только в доверенной сети.
 web-sync-password-placeholder = Сохранён (оставьте пустым, чтобы не менять)
 web-sync-readonly = Настройки синхронизации доступны только для чтения до перезапуска Verso, так как вы изменили её данные во вкладке «Файлы». Нажмите «Готово» на { $device }, затем «Перезапустить».
 web-sync-save-failed = Не удалось сохранить настройки синхронизации.
@@ -2136,7 +2129,7 @@ web-tab-files = Файлы
 web-tab-highlights = Выделения
 web-tab-screenshots = Скриншоты
 web-tab-settings = Настройки
-web-translate-hint-deepl = Активен DeepL ({ $tier }) для поддерживаемых языков; остальные языки переводятся через Google.
+web-translate-hint-deepl = Активен DeepL ({ $tier }) для поддерживаемых языков; остальные языки переводит Google Переводчик.
 web-translate-hint-deepl-no-key = Выбран DeepL, но API-ключ не сохранён — используется Google Переводчик, пока вы не вставите ключ ниже.
 web-translate-hint-google = Активен Google Переводчик. Работает сразу без API-ключа.
 web-translate-readonly = Настройки перевода доступны только для чтения до перезапуска Verso, так как вы изменили её данные во вкладке «Файлы». Нажмите «Готово» на { $device }, затем «Перезапустить».
@@ -2173,20 +2166,20 @@ text-sheet-align-left = Слева
 text-sheet-align-justify = По ширине
 text-sheet-para-book = Книга
 text-sheet-para-indent = Отступ
-text-sheet-para-spaced = Пропуск
+text-sheet-para-spaced = Интервал
 text-sheet-para-both = Оба
 text-sheet-pt = { $value } пт
 font-publisher = Шрифт книги
 font-inter-default = Inter (по умолчанию)
 font-loading = Загрузка шрифтов…
 font-more = Ещё шрифты…
-font-more-faces = { $faces } · { $size } загрузка
-font-more-size = { $size } загрузка
+font-more-faces = { $faces } · { $size }
+font-more-size = { $size }
 reader-menu-contents = Оглавление
 reader-menu-notes = Заметки
 reader-menu-view = Вид
 reader-menu-layout = Макет
-layout-title = Разметка страницы
+layout-title = Макет страницы
 layout-bar-top = Верх
 layout-bar-bottom = Низ
 layout-margin-side = Бока
@@ -2217,8 +2210,8 @@ reader-save-wiki-lang-error = Не удалось сохранить язык В
 reader-save-translate-lang-error = Не удалось сохранить язык перевода
 reader-save-translate-service-error = Не удалось сохранить сервис перевода
 reader-save-card-size-error = Не удалось сохранить размер карточки
-reader-back-previous = Вернуться назад
-reader-back-page = Вернуться на с. { $page }
+reader-back-previous = Вернуться к прежнему месту
+reader-back-page = Вернуться на стр. { $page }
 end-read-in = Прочитано за { $time }
 end-read-in-days =
     Прочитано за { $time } ({ $days } { $days ->
@@ -2228,18 +2221,18 @@ end-read-in-days =
     })
 end-undo = Отменить
 end-home = Главная
-end-next-book = Вперёд: { $title }
-end-finished = Прочитанные
+end-next-book = Далее: { $title }
+end-finished = Книга прочитана
 offer-lost = Не удалось найти позицию из KOReader. Открыто с начала.
 offer-another-device = Другое устройство
-offer-card-title = { $device }: с. { $page } · { $percent }%
+offer-card-title = { $device }: стр. { $page } · { $percent }%
 offer-ahead = Дальше этой страницы
 offer-behind = Раньше этой страницы
 offer-ahead-at = { $age } · дальше этой страницы
 offer-behind-at = { $age } · раньше этой страницы
 offer-go-there = Перейти
 offer-stay-here = Остаться
-sync-pill-go-there = { $device }: с. { $page } · Перейти
+sync-pill-go-there = { $device }: стр. { $page } · Перейти
 image-fit = Вместить
 bookmark-remove-title = Удалить закладку и заметку?
 bookmark-remove-several-message = На этой странице несколько закладок, и у одной из них есть заметка. Если убрать закладки, заметка тоже удалится.
@@ -2252,7 +2245,7 @@ search-return = Вернуться
 search-return-page = Вернуться к стр. { $page }
 search-result-page = { $chapter } · стр. { $page }
 search-results = Результаты
-search-show-bar = Показать
+search-show-bar = Показать панель
 search-counter = { $current } из { $total }
 search-prompt = Введите слово или фразу
 search-error = Не удалось выполнить поиск: { $error }
@@ -2302,8 +2295,8 @@ notes-locating = Поиск страницы…
 notes-unresolved = Не найдено
 notes-row-note = Заметка: { $note }
 notes-blank-page = Страница без текста
-notes-page-short = с. { $page }
-notes-page-with-book = с. { $screen } (книга { $book })
+notes-page-short = стр. { $page }
+notes-page-with-book = стр. { $screen } (в книге { $book })
 notes-no-color-highlights = Нет выделений ({ $color })
 notes-empty-highlights = Пока нет выделений
 notes-empty-bookmarks = Пока нет закладок
@@ -2320,11 +2313,11 @@ notes-import-error =
     Не удалось проверить импорт: { $error }
 
     Повторите предпросмотр.
-notes-import-path-changed = Путь изменился. Нажмите предпросмотр для нового файла.
-notes-import-choose-file = Укажите файл metadata.epub.lua и нажмите предпросмотр.
+notes-import-path-changed = Путь изменился. Нажмите «Предпросмотр», чтобы увидеть содержимое нового файла.
+notes-import-choose-file = Укажите файл metadata.epub.lua и нажмите «Предпросмотр».
 notes-import-confirm = Подтвердить импорт
 notes-import-preview = Предпросмотр
-notes-import-text-changed = Разметка текста изменилась. Повторите предпросмотр импорта.
+notes-import-text-changed = Вёрстка текста изменилась. Повторите предпросмотр импорта.
 notes-import-highlights-changed = Выделения изменились. Повторите предпросмотр импорта.
 notes-import-summary =
     Новые: { $highlights ->
@@ -2335,9 +2328,9 @@ notes-import-summary =
         [one] { $bookmarks } закладка
         [few] { $bookmarks } закладки
        *[many] { $bookmarks } закладок
-    } · { $duplicates } уже импортировано · { $unresolved } не сопоставлено · { $unsupported } не поддерживается
-notes-import-unresolved-highlights = Несопоставленные выделения будут импортированы без страницы.
-notes-import-unresolved-bookmarks = Несопоставленные закладки будут пропущены.
+    } · уже импортировано: { $duplicates } · не найдено: { $unresolved } · не поддерживается: { $unsupported }
+notes-import-unresolved-highlights = Выделения, для которых не найдено место в книге, будут импортированы без страницы.
+notes-import-unresolved-bookmarks = Закладки, для которых не найдено место в книге, будут пропущены.
 notes-import-one-way = Односторонний импорт. Файлы KOReader не изменяются.
 extend-previous = Назад
 extend-next = Вперёд
@@ -2366,24 +2359,24 @@ book-stats-time-read = Время чтения: { $duration }
 book-status-did-not-finish = Брошена
 book-status-finished = Прочитана
 book-status-new = Новая
-book-status-rereading = перечитываю { $percent }%
+book-status-rereading = перечитывается { $percent }%
 home-card-library = Библиотека
 home-card-stats = Статистика чтения
 home-card-stats-short = Статистика
-home-choose-folders = Выбрать папки библиотеки
+home-choose-folders = Выбрать папки
 home-continue-reading = Продолжить чтение
 home-crash-details = Подробнее
-home-crash-help = Если вы сообщите об ошибке, приложите этот файл.
-home-crash-notice = Verso неожиданно завершилась в прошлый раз.
+home-crash-help = Скопируйте его через передачу по Wi-Fi (Файлы → Отчёты) или по USB и приложите к сообщению об ошибке. Чтобы добавить полные сведения об устройстве, используйте Настройки → Помощь → Создать отчёт об ошибке.
+home-crash-notice = Verso неожиданно завершилась. Отчёт сохранён.
 home-crash-saved-to = Отчёт о проблеме сохранён в:
 home-crash-title = Verso неожиданно завершилась
 home-finding-books = Поиск книг
 home-finding-books-ellipsis = Поиск книг…
-home-folder-missing = Папка библиотеки недоступна
+home-folder-missing = Verso не может найти папку библиотеки. Возможно, её переименовали, переместили или удалили.
 home-no-books = Книг пока нет. Verso читает EPUB, PDF, FB2, комиксы, Markdown и текст.
 home-open-library-prompt = Откройте книгу из библиотеки, чтобы начать чтение
 home-recent-heading = Недавние книги
-home-send-books = Отправить книги с компьютера
+home-send-books = Отправить книги по Wi-Fi
 home-start-reading = Начать чтение
 home-stats-none-week = На этой неделе нет
 home-stats-none-yet = Чтения пока нет
@@ -2398,7 +2391,7 @@ library-action-details = О книге
 library-action-folder-details = Сведения
 library-action-mark-all-finished = Отметить все прочитанными
 library-action-mark-all-unfinished = Отметить все непрочитанными
-library-action-mark-dnf = Брошена
+library-action-mark-dnf = Отметить брошенной
 library-action-mark-finished = Отметить прочитанной
 library-action-mark-unfinished = Отметить непрочитанной
 library-action-move = Куда
@@ -2415,13 +2408,13 @@ library-action-select-all = Все
 library-action-synopsis = Аннотация
 library-action-unpin = Открепить с главной
 library-add-books-hint = Добавьте книги и нажмите «Обновить».
-library-clash-apply-all = Применить ко всем
-library-clash-book = Книга «{ $name }» уже есть в этой папке.
+library-clash-apply-all = Применить к остальным
+library-clash-book = Книга «{ $name }» или её данные KOReader уже есть здесь.
 library-clash-file = «{ $name }» уже есть здесь.
 library-clash-folder = Папка «{ $name }» уже есть здесь.
 library-clash-keep-both = Оставить оба
 library-clash-skip = Пропустить
-library-clash-title = Файл уже существует
+library-clash-title = Имя уже занято
 library-count-items =
     { $count ->
         [one] { $count } элемент
@@ -2440,8 +2433,8 @@ library-count-results =
         [few] { $count } результата
        *[many] { $count } результатов
     }
-library-counting-folder = Подсчёт содержимого…
-library-counting-selection = Подсчёт выбранного…
+library-counting-folder = Подсчёт содержимого папки…
+library-counting-selection = Подсчёт выбранных элементов…
 library-create-button = Создать
 library-delete-book-body = Книга «{ $title }» и прогресс её чтения будут удалены с устройства.
 library-delete-book-error = Не удалось удалить книгу: { $error }
@@ -2452,21 +2445,21 @@ library-delete-books-with-progress =
         [few] { $count } книги и их прогресс
        *[many] { $count } книг и их прогресс
     }
-library-delete-folder-body = «{ $name }» и всё в ней будет удалено с устройства: { $items }.
+library-delete-folder-body = Папка «{ $name }» и всё её содержимое будут удалены с устройства: { $items }.
 library-delete-folder-empty =
     { $count ->
         [0] Пустая папка «{ $name }» будет удалена с устройства.
-        [1] «{ $name }» и пустая папка в ней будут удалены с устройства.
-        [one] «{ $name }» и { $count } пустая папка в ней будут удалены с устройства.
-        [few] «{ $name }» и { $count } пустые папки в ней будут удалены с устройства.
-       *[many] «{ $name }» и { $count } пустых папок в ней будут удалены с устройства.
+        [1] Папка «{ $name }» и пустая папка в ней будут удалены с устройства.
+        [one] Папка «{ $name }» и { $count } пустая папка в ней будут удалены с устройства.
+        [few] Папка «{ $name }» и { $count } пустые папки в ней будут удалены с устройства.
+       *[many] Папка «{ $name }» и { $count } пустых папок в ней будут удалены с устройства.
     }
 library-delete-folder-partial = { $error }. Удалено до остановки: { $books }.
 library-delete-folder-title = Удалить папку?
 library-delete-selection-body = Будет удалено с устройства: { $items }.
 library-delete-selection-title = Удалить выбранное?
 library-delete-selection-with-folders = Выбранное и всё в выбранных папках будет удалено с устройства: { $items }.
-library-deleted-book-keep-sidecar = Удалено «{ $name }», но не удалось удалить данные KOReader
+library-deleted-book-keep-sidecar = Книга «{ $name }» удалена, но не удалось удалить её данные KOReader
 library-deleted-items = Удалено: { $items }
 library-deleted-items-sidecars = Удалено: { $items } (данные KOReader оставлены для { $books })
 library-deleted-name = Удалено: «{ $name }»
@@ -2495,20 +2488,20 @@ library-mark-confirm-finished = Отметить
 library-mark-confirm-unfinished = Снять отметку
 library-mark-folder-finished-body =
     { $count ->
-        [one] Отметить { $count } книгу в «{ $name }» и подпапках как прочитанную? Позиции чтения сохранятся.
-        [few] Отметить { $count } книги в «{ $name }» и подпапках как прочитанные? Позиции чтения сохранятся.
-       *[many] Отметить { $count } книг в «{ $name }» и подпапках как прочитанные? Позиции чтения сохранятся.
+        [one] Отметить { $count } книгу в папке «{ $name }» и её подпапках как прочитанную? Позиции чтения сохранятся.
+        [few] Отметить { $count } книги в папке «{ $name }» и её подпапках как прочитанные? Позиции чтения сохранятся.
+       *[many] Отметить { $count } книг в папке «{ $name }» и её подпапках как прочитанные? Позиции чтения сохранятся.
     }
 library-mark-folder-finished-title = Отметить папку прочитанной?
-library-mark-folder-finished-unknown-body = Отметить книги в «{ $name }» и подпапках как прочитанные? Позиции чтения сохранятся.
+library-mark-folder-finished-unknown-body = Отметить книги в папке «{ $name }» и её подпапках как прочитанные? Позиции чтения сохранятся.
 library-mark-folder-unfinished-body =
     { $count ->
-        [one] Отметить { $count } книгу в «{ $name }» и подпапках как непрочитанную? Она вернётся на место остановки.
-        [few] Отметить { $count } книги в «{ $name }» и подпапках как непрочитанные? Они вернутся на место остановки.
-       *[many] Отметить { $count } книг в «{ $name }» и подпапках как непрочитанные? Они вернутся на место остановки.
+        [one] Отметить { $count } книгу в папке «{ $name }» и её подпапках как непрочитанную? Чтение продолжится с места остановки.
+        [few] Отметить { $count } книги в папке «{ $name }» и её подпапках как непрочитанные? Чтение продолжится с места остановки.
+       *[many] Отметить { $count } книг в папке «{ $name }» и её подпапках как непрочитанные? Чтение продолжится с места остановки.
     }
 library-mark-folder-unfinished-title = Отметить папку непрочитанной?
-library-mark-folder-unfinished-unknown-body = Отметить книги в «{ $name }» и подпапках как непрочитанные? Они вернутся на место остановки.
+library-mark-folder-unfinished-unknown-body = Отметить книги в папке «{ $name }» и её подпапках как непрочитанные? Чтение продолжится с места остановки.
 library-mark-group-finished-body =
     { $count ->
         [one] Отметить { $count } книгу в «{ $name }» как прочитанную? Позиции чтения сохранятся.
@@ -2519,28 +2512,28 @@ library-mark-group-finished-title = Отметить все прочитанны
 library-mark-group-finished-unknown-body = Отметить книги в «{ $name }» как прочитанные? Позиции чтения сохранятся.
 library-mark-group-unfinished-body =
     { $count ->
-        [one] Отметить { $count } книгу в «{ $name }» как непрочитанную? Она вернётся на место остановки.
-        [few] Отметить { $count } книги в «{ $name }» как непрочитанные? Они вернутся на место остановки.
-       *[many] Отметить { $count } книг в «{ $name }» как непрочитанные? Они вернутся на место остановки.
+        [one] Отметить { $count } книгу в «{ $name }» как непрочитанную? Чтение продолжится с места остановки.
+        [few] Отметить { $count } книги в «{ $name }» как непрочитанные? Чтение продолжится с места остановки.
+       *[many] Отметить { $count } книг в «{ $name }» как непрочитанные? Чтение продолжится с места остановки.
     }
 library-mark-group-unfinished-title = Отметить все непрочитанными?
-library-mark-group-unfinished-unknown-body = Отметить книги в «{ $name }» как непрочитанные? Они вернутся на место остановки.
-library-marked-dnf = Отмечено как брошенная
-library-marked-finished = Отмечено прочитанной
+library-mark-group-unfinished-unknown-body = Отметить книги в «{ $name }» как непрочитанные? Чтение продолжится с места остановки.
+library-marked-dnf = Отмечена брошенной
+library-marked-finished = Отмечена прочитанной
 library-marked-group-finished = Отмечено в «{ $name }» (прочитанными): { $books }
 library-marked-group-partial = Ошибка сохранения: { $error }. Отмечено: { $books }.
 library-marked-group-unfinished = Отмечено в «{ $name }» (непрочитанными): { $books }
-library-marked-unfinished = Отмечено непрочитанной
-library-marking-progress = Обновление «{ $name }»…
+library-marked-unfinished = Отмечена непрочитанной
+library-marking-progress = Отметка книг в «{ $name }»…
 library-missing-folders-line1 =
     { $count ->
-        [1] Не найдена папка библиотеки: { $paths }
-       *[other] Не найдены папки библиотеки: { $paths }
+        [1] Verso не может найти папку библиотеки { $paths }. Возможно, её переименовали, переместили или удалили.
+       *[other] Verso не может найти папки библиотеки { $paths }. Возможно, их переименовали, переместили или удалили.
     }
 library-missing-folders-line2 =
     { $count ->
-        [1] Проверьте папку или выберите другую в Настройки → Библиотека.
-       *[other] Проверьте папки или выберите другие в Настройки → Библиотека.
+        [1] Выберите папки заново или нажмите «Обновить», если папка вернулась.
+       *[other] Выберите папки заново или нажмите «Обновить», если папки вернулись.
     }
 library-move-cancelled =
     { $skipped ->
@@ -2557,7 +2550,7 @@ library-move-partial-toast = Перемещено { $moved } из { $total } д�
 library-moved-items =
     { $skipped ->
         [0] Перемещено: { $items }
-       *[other] Перемещено: { $items }, пропущено: { $skipped }
+       *[other] Перемещено: { $items } · пропущено: { $skipped }
     }
 library-new-folder-title = Новая папка
 library-no-books-found-in = Книг в { $paths } не найдено.
