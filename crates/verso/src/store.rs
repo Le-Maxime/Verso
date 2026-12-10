@@ -537,7 +537,12 @@ impl Store {
         Ok((before, before + 1))
     }
     /// Active UI localization bundle resolved from `Settings::language`.
+    /// Called per row and per request, so it reads the cached language
+    /// instead of cloning all the settings.
     pub fn l10n(&self) -> crate::i18n::L10n {
+        if let Some(cached) = self.settings_cache.lock_unpoisoned().as_ref() {
+            return crate::i18n::locale(&cached.language);
+        }
         crate::i18n::locale(&self.settings().language)
     }
     /// Changes whenever settings were saved; compare to notice edits.

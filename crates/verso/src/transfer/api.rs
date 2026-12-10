@@ -73,17 +73,19 @@ pub struct Api {
     auth: Mutex<Auth>,
     names: Mutex<Vec<String>>,
     cx: Context,
-    l10n: L10n,
+    /// The language the page is served in, read per request so a language
+    /// change on the device shows on the next page load.
+    l10n: Box<dyn Fn() -> L10n + Send + Sync>,
 }
 
 impl Api {
     pub fn new(auth: Auth, cx: Context) -> Self {
         let names = (cx.names)();
-        Self { auth: Mutex::new(auth), names: Mutex::new(names), cx, l10n: L10n::default() }
+        Self { auth: Mutex::new(auth), names: Mutex::new(names), cx, l10n: Box::new(L10n::default) }
     }
 
-    pub fn with_l10n(mut self, l10n: L10n) -> Self {
-        self.l10n = l10n;
+    pub fn with_l10n(mut self, l10n: impl Fn() -> L10n + Send + Sync + 'static) -> Self {
+        self.l10n = Box::new(l10n);
         self
     }
 
@@ -123,7 +125,7 @@ impl Api {
         }
         if !path.starts_with("/api/") {
             return match (method, path) {
-                (Method::Get, "/") => page(self.l10n),
+                (Method::Get, "/") => page((self.l10n)()),
                 _ => Response::text(404, "Not found."),
             };
         }
@@ -391,10 +393,10 @@ mod tests {
     }
 
     fn client() -> Client {
-        client_with_l10n(L10n::default())
+        client_with_l10n(L10n::default)
     }
 
-    fn client_with_l10n(l10n: L10n) -> Client {
+    fn client_with_l10n(l10n: impl Fn() -> L10n + Send + Sync + 'static) -> Client {
         let changes = Arc::new(AtomicUsize::new(0));
         let api = Arc::new(
             Api::new(
@@ -450,7 +452,7 @@ mod tests {
     #[test]
     fn serves_the_page_with_its_policy() {
         for &l10n in crate::i18n::locales() {
-            let c = client_with_l10n(l10n);
+            let c = client_with_l10n(move || l10n);
             let expected = page_html(l10n);
             let expected_policy = page_policy(&expected);
             let (status, head, body) = send(&c, "GET / HTTP/1.1\r\nHost: verso.local\r\n", "");
@@ -462,6 +464,21 @@ mod tests {
             assert_eq!(body, expected);
             assert_eq!(send(&c, "GET /missing HTTP/1.1\r\nHost: verso.local\r\n", "").0, 404);
         }
+    }
+
+    /// A language change on the device shows on the next page load, without
+    /// restarting Wi-Fi transfer.
+    #[test]
+    fn serves_the_page_in_the_current_language() {
+        let russian = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let c = client_with_l10n({
+            let russian = russian.clone();
+            move || crate::i18n::locale(if russian.load(Ordering::SeqCst) { "ru" } else { "en" })
+        });
+        let get = || send(&c, "GET / HTTP/1.1\r\nHost: verso.local\r\n", "").2;
+        assert!(get().contains("<html lang=\"en\">"));
+        russian.store(true, Ordering::SeqCst);
+        assert!(get().contains("<html lang=\"ru\">"));
     }
 
     #[test]
