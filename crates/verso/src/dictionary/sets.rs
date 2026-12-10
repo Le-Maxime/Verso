@@ -295,13 +295,23 @@ impl Set {
         }
     }
 }
+/// A set's language isn't a language tag (2 to 8 letters, as in `en` or
+/// `ru`); the set editor says so in the interface language.
+#[derive(Debug)]
+pub struct InvalidLanguageTag;
+impl std::fmt::Display for InvalidLanguageTag {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Invalid language tag")
+    }
+}
+impl std::error::Error for InvalidLanguageTag {}
 fn clean_languages(languages: &[String]) -> Result<Vec<String>> {
     let mut result = Vec::new();
     for language in languages {
         let language = normalize_language(language);
         ensure!(
             (2..=8).contains(&language.len()) && language.bytes().all(|c| c.is_ascii_lowercase()),
-            "Invalid language tag"
+            InvalidLanguageTag
         );
         if !result.contains(&language) {
             result.push(language);
@@ -338,7 +348,8 @@ mod tests {
         assert_eq!(p.set("two").languages, ["en"]);
         let before = p.clone();
         assert!(p.edit(Edit::Languages { set: DEFAULT.into(), languages: vec!["en".into()] }).is_err());
-        assert!(p.edit(Edit::Languages { set: "one".into(), languages: vec!["???".into()] }).is_err());
+        let invalid = p.edit(Edit::Languages { set: "one".into(), languages: vec!["???".into()] }).unwrap_err();
+        assert!(invalid.is::<InvalidLanguageTag>(), "the editor words this one itself: {invalid}");
         assert_eq!(p, before);
     }
     #[test]

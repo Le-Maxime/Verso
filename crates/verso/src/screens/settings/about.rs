@@ -209,7 +209,7 @@ impl AboutPage {
             let current = self.env.store.updates().status().current;
             format!("{current} ({})", short_commit())
         };
-        let uptime = self.snap.uptime_secs.map_or(NONE.into(), |s| format_uptime_local(s, l10n));
+        let uptime = self.snap.uptime_secs.map_or(NONE.into(), |s| format_uptime(s, l10n));
         vec![
             (l10n.t("about-model"), self.env.store.model_name().unwrap_or_else(|| NONE.into())),
             (l10n.t("about-firmware"), self.snap.firmware.clone().unwrap_or_else(|| NONE.into())),
@@ -298,9 +298,10 @@ fn mib(kib: u64, l10n: L10n) -> String {
     l10n.fmt("about-mib", &[("value", (kib / 1024).into())])
 }
 
-/// Localized uptime (`<1m`, `5m`, `2h 3m`, `1d 4h`).
-fn format_uptime_local(secs: u64, l10n: L10n) -> String {
-    let _ = sysinfo::format_uptime;
+/// Uptime to the minute (`<1m`, `47m`, `4h 12m`, `2d 4h`). Never shows
+/// seconds, so the Device section does not change between ticks and costs no
+/// refresh traffic.
+fn format_uptime(secs: u64, l10n: L10n) -> String {
     let (minutes, hours, days) = (secs / 60, secs / 3600, secs / 86_400);
     if minutes == 0 {
         l10n.t("about-uptime-under-min").into_owned()
@@ -594,6 +595,22 @@ mod tests {
     /// check it can't do — that the label and the value never touch on the
     /// narrowest column any device offers (50.8 mm, the 6" 167 dpi landscape
     /// where Settings splits in two).
+    #[test]
+    fn uptime_reads_to_the_minute_so_ticks_leave_the_device_section_alone() {
+        let l10n = L10n::english();
+        for (secs, text) in [
+            (0, "<1m"),
+            (59, "<1m"),
+            (60, "1m"),
+            (47 * 60, "47m"),
+            (4 * 3600 + 12 * 60, "4h 12m"),
+            (2 * 86_400 + 4 * 3600, "2d 4h"),
+            (86_400, "1d 0h"),
+        ] {
+            assert_eq!(format_uptime(secs, l10n), text, "{secs}");
+        }
+    }
+
     #[test]
     fn a_label_and_its_value_never_touch_on_the_narrowest_column() {
         let dir = tempfile::tempdir().unwrap();

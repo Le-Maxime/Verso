@@ -314,22 +314,6 @@ pub fn parse_uptime_secs(text: &str) -> Option<u64> {
     (secs.is_finite() && secs >= 0.0).then_some(secs as u64)
 }
 
-/// Uptime to the minute (`<1m`, `47m`, `4h 12m`, `2d 4h`). Never shows
-/// seconds, so the Device section does not change between ticks and costs no
-/// refresh traffic.
-pub fn format_uptime(secs: u64) -> String {
-    let (minutes, hours, days) = (secs / 60, secs / 3600, secs / 86_400);
-    if minutes == 0 {
-        "<1m".to_owned()
-    } else if hours == 0 {
-        format!("{minutes}m")
-    } else if days == 0 {
-        format!("{hours}h {}m", minutes % 60)
-    } else {
-        format!("{days}d {}h", hours % 24)
-    }
-}
-
 /// The firmware line from `/etc/prettyversion.txt`, cleaned the way
 /// `scripts/collect-diagnostics.sh` cleans it: drop unprintable characters,
 /// drop a `(~~otaVersion~~)` template placeholder some firmware leaves
@@ -457,17 +441,6 @@ SwapTotal:             0 kB
         assert_eq!(parse_uptime_secs(""), None);
         assert_eq!(parse_uptime_secs("not-a-number 1.0\n"), None);
         assert_eq!(parse_uptime_secs("-1.0 0.0\n"), None, "a negative uptime is nonsense");
-    }
-
-    #[test]
-    fn uptime_reads_to_the_minute_so_ticks_leave_the_device_section_alone() {
-        assert_eq!(format_uptime(0), "<1m");
-        assert_eq!(format_uptime(59), "<1m");
-        assert_eq!(format_uptime(60), "1m");
-        assert_eq!(format_uptime(47 * 60), "47m");
-        assert_eq!(format_uptime(4 * 3600 + 12 * 60), "4h 12m");
-        assert_eq!(format_uptime(2 * 86_400 + 4 * 3600), "2d 4h");
-        assert_eq!(format_uptime(86_400), "1d 0h");
     }
 
     #[test]

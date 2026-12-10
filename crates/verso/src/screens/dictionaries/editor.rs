@@ -76,7 +76,7 @@ impl Dictionaries {
         // Use the backend's validation before closing the editor.
         let mut preferences = Preferences { sets: self.sets.clone() };
         if let Err(error) = preferences.edit(edit.clone()) {
-            let msg = if error.to_string() == "Invalid language tag" {
+            let msg = if error.is::<crate::dictionary::sets::InvalidLanguageTag>() {
                 cx.l10n.t("dicts-invalid-language-tag").into_owned()
             } else {
                 error.to_string()
