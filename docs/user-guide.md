@@ -372,6 +372,13 @@ opening. Amazon's AZW3, KFX and MOBI books aren't supported.
   it. The Colorsoft never animates dark pages.
 - **Bookmark corner:** tapping the top-right corner adds or removes a bookmark
   on the page. You can turn this off in **Settings → Reading → Tap zones**.
+- **Reading mark:** long-press the left or right page margin beside a line to
+  place a small dot where you stopped reading. Keep holding and drag up or down
+  to move it, or long-press the dot to remove it. The dot stays across sleep
+  and closing the book, and it does not appear in **Notes**. Following a link
+  or jumping to another page keeps it, so you can come back to it. It clears
+  on its own when you turn a page. You can turn this off in **Settings →
+  Reading → Tap zones**.
 - **Confirm before exiting** (**Settings → Advanced**, off by default): when on,
   Exit asks before leaving, and offers to stop the SSH server if it is running.
   When off, SSH keeps running after you exit.
