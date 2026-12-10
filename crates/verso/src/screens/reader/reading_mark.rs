@@ -31,6 +31,9 @@ const SAMPLE_STEP_MM: f32 = 0.25;
 struct MarkTouch {
     side: MarginSide,
     dragging: bool,
+    /// The press removed the mark: the rest of the touch leaves it removed,
+    /// since a held finger always jitters a little.
+    removed: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -54,6 +57,11 @@ pub(super) struct ReadingMarkState {
 }
 
 impl ReadingMarkState {
+    /// A margin touch is under way or a drag is still unsaved.
+    pub fn active(&self) -> bool {
+        self.touch.is_some() || self.dirty
+    }
+
     /// Clears any active mark and persists the removal if one was set.
     pub fn clear(&mut self, persistence: &Writer) {
         self.touch = None;
@@ -114,30 +122,27 @@ impl ReadingMarkState {
             return false;
         };
         match *g {
-            Gesture::Move(p) => {
+            Gesture::Move(p) if !touch.removed => {
                 if let Some(page) = page {
                     let (y, _) = self.snap_y(p.y, page, screen, geometry, cx.theme);
                     let y_bp = y_to_bp(y, screen, geometry);
                     let moved = self.mark.as_ref().is_none_or(|m| m.side != touch.side || m.y_bp != y_bp);
-                    self.mark = Some(ReadingMark { side: touch.side, y_bp, page_position: page.position.clone() });
-                    touch.dragging = true;
-                    self.touch = Some(touch);
-                    self.dirty = true;
                     if moved {
+                        self.mark = Some(ReadingMark { side: touch.side, y_bp, page_position: page.position.clone() });
+                        touch.dragging = true;
+                        self.touch = Some(touch);
+                        self.dirty = true;
                         cx.redraw();
                     }
                 }
             }
+            // The drag's Fast trail gets its Ui pass from the app's fast debt
+            // when the finger lifts; nothing to redraw here.
             Gesture::End(_) | Gesture::Cancel(_) => {
-                let was_dragging = touch.dragging;
                 self.touch = None;
                 self.lines_cache = None;
                 if std::mem::take(&mut self.dirty) {
                     persistence.save_reading_mark(self.mark.clone());
-                }
-                if was_dragging {
-                    // Clean up the Fast-mode drag trail with a crisp Ui pass.
-                    cx.redraw();
                 }
             }
             _ => {}
@@ -173,7 +178,7 @@ impl ReadingMarkState {
             let y_bp = y_to_bp(y, screen, geometry);
             self.mark = Some(ReadingMark { side, y_bp, page_position: page.position.clone() });
         }
-        self.touch = Some(MarkTouch { side, dragging: false });
+        self.touch = Some(MarkTouch { side, dragging: false, removed: hit_existing });
         self.dirty = false;
         persistence.save_reading_mark(self.mark.clone());
         cx.redraw();
@@ -370,6 +375,9 @@ impl Reader {
     }
 
     pub(super) fn reading_mark_touch(&mut self, g: &Gesture, cx: &mut EventCx) -> bool {
+        if !self.reading_mark.active() {
+            return false;
+        }
         let geometry = self.page_geometry(cx.theme.dpi);
         let page = self.shown.as_deref().filter(|p| p.dark == self.dark);
         self.reading_mark.handle_active_touch(g, self.screen, &geometry, page, &self.persistence, cx)

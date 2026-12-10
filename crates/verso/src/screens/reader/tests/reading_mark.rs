@@ -70,10 +70,11 @@ fn margin_long_press_places_drags_draws_and_toggles_dot() {
     r.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &theme, &mut drag_hints));
     assert!(drag_hints.iter().any(|u| u.mode == RefreshMode::Fast));
 
+    // Lifting saves the drag; the app's fast debt cleans up its trail.
     test_cx(&theme, |cx| {
         r.on_gesture(Gesture::End(right_drag), cx);
-        assert!(*cx.needs_redraw);
     });
+    assert!(!r.reading_mark.active());
 
     // Long-press inside the text column does not move the dot (routes to selection).
     let text_p = Point::new(300, 260);
@@ -85,11 +86,23 @@ fn margin_long_press_places_drags_draws_and_toggles_dot() {
     assert_eq!(r.reading_mark.mark.as_ref(), Some(&dragged));
     assert!(commands.try_iter().any(|c| matches!(c, Command::Select { .. })));
 
-    // Long-pressing near the existing dot removes it.
+    // Long-pressing near the existing dot removes it, and the held finger's
+    // jitter doesn't put it back.
+    let jitter = Point::new(right_drag.x + 1, right_drag.y + 1);
     test_cx(&theme, |cx| {
         r.on_gesture(Gesture::Down(right_drag), cx);
         r.on_gesture(Gesture::LongPress(right_drag), cx);
-        r.on_gesture(Gesture::End(right_drag), cx);
+        r.on_gesture(Gesture::Move(jitter), cx);
+        r.on_gesture(Gesture::End(jitter), cx);
+    });
+    assert!(r.reading_mark.mark.is_none());
+
+    // With the setting off, a margin long-press is an ordinary one.
+    r.settings.reading_mark = false;
+    test_cx(&theme, |cx| {
+        r.on_gesture(Gesture::Down(left_p), cx);
+        r.on_gesture(Gesture::LongPress(left_p), cx);
+        r.on_gesture(Gesture::End(left_p), cx);
     });
     assert!(r.reading_mark.mark.is_none());
 
@@ -111,6 +124,13 @@ fn page_turn_auto_clears_reading_mark_and_persists() {
     let saved = r.store.book("book").reading_mark.expect("mark saved in BookState");
     assert_eq!(saved.side, MarginSide::Left);
     assert_eq!(saved.page_position, Position("page-5".into()));
+
+    // A jump away and back (a link, Contents, Back) keeps the mark.
+    test_cx(&theme, |cx| r.go_to(6, false, cx));
+    assert_eq!(r.shown.as_ref().unwrap().number, 6);
+    test_cx(&theme, |cx| r.go_to(5, false, cx));
+    assert_eq!(r.shown.as_ref().unwrap().number, 5);
+    assert_eq!(r.reading_mark.mark.as_ref(), Some(&saved));
 
     // Turning forward to page 6 auto-clears the mark in memory and on disk.
     tap_at(&mut r, &theme, Point::new(500, 400));

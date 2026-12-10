@@ -400,6 +400,9 @@ impl Reader {
             self.layout.landed(true);
             self.bars.pages_stale = false;
         }
+        // A page turn rather than a jump (links, Contents, Back), however
+        // many pages a quick run of turns skipped.
+        let stepped = self.bars.stepping && !layout_changed;
         let turn = match self.shown.as_deref() {
             Some(p) if std::mem::take(&mut self.bars.stepping) && !layout_changed => {
                 let last = p.part + 1 >= p.parts;
@@ -431,7 +434,9 @@ impl Reader {
         if !self.selection.extending {
             self.selection.clear();
         }
-        if self.shown.is_some() && !layout_changed {
+        // The reading mark lasts until the reader turns the page; a jump
+        // away and back keeps it.
+        if stepped && self.shown.is_some() {
             self.clear_reading_mark();
         }
         self.highlight = None;

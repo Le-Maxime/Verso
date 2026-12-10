@@ -197,6 +197,7 @@ impl Screen for Reader {
         }
         if let Some(page) = &self.shown
             && page.dark == self.dark
+            && self.settings.reading_mark
         {
             self.reading_mark.draw(cx, self.screen, &geometry, &page.position);
         }

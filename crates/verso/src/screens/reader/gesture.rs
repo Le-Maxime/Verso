@@ -178,6 +178,7 @@ impl Reader {
         // Long-pressing the left or right margin places/moves/clears the
         // temporary mid-page reading dot without starting text selection.
         if let Gesture::LongPress(p) = g
+            && self.settings.reading_mark
             && matches!(self.overlay, Overlay::None)
             && self.selection.selected.is_none()
             && self.margin_long_press(p, cx)

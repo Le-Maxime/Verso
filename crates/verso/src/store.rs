@@ -106,7 +106,8 @@ pub struct BookState {
     #[serde(skip_serializing_if = "Vec::is_empty", deserialize_with = "lenient_sections")]
     pub hidden_sections: Vec<HiddenSection>,
     /// Temporary mid-page reading mark (margin dot), cleared on page turn.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    /// A malformed value reads as none rather than failing the whole file.
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "lenient_mark")]
     pub reading_mark: Option<ReadingMark>,
 }
 /// Which side margin holds a temporary reading mark.
@@ -126,6 +127,19 @@ pub struct ReadingMark {
     pub y_bp: u16,
     /// Start position of the page where the mark was placed (`Page::position`).
     pub page_position: Position,
+}
+/// `BookState::reading_mark` as read: anything but a valid mark reads as none.
+fn lenient_mark<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<ReadingMark>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Mark {
+        Mark(ReadingMark),
+        Other(serde::de::IgnoredAny),
+    }
+    Ok(match Mark::deserialize(d)? {
+        Mark::Mark(mark) => Some(mark),
+        Mark::Other(_) => None,
+    })
 }
 /// A Contents entry left out of progress: its position and level, since a
 /// part and its first chapter can share a position.
@@ -1234,6 +1248,9 @@ mod tests {
         let state = BookState { reading_mark: Some(mark.clone()), ..Default::default() };
         let restored: BookState = serde_json::from_str(&serde_json::to_string(&state)?)?;
         assert_eq!(restored.reading_mark, Some(mark));
+        // A malformed mark is dropped without losing the place.
+        let bad: BookState = serde_json::from_str(r#"{"page":3,"reading_mark":{"side":"top","y_bp":-1}}"#)?;
+        assert_eq!((bad.page, bad.reading_mark), (3, None));
         Ok(())
     }
     #[test]

@@ -260,6 +260,8 @@ impl Page for TapZonesPage {
             Section::new(vec![
                 Row::switch("corner", "Tap the top-right corner to bookmark", s.bookmark_corner)
                     .keywords(&["remove bookmark"]),
+                Row::switch("reading_mark", "Long-press a side margin to mark a line", s.reading_mark)
+                    .keywords(&["reading mark", "dot", "where I stopped"]),
                 Row::switch("rtl_page_turns", "Flip page turns for RTL books", s.rtl_page_turns)
                     .note("In Arabic, Hebrew and other right-to-left books, taps, swipes, the page animation, the progress bar and the menu slider run right to left.")
                     .keywords(&["rtl", "arabic", "hebrew", "right-to-left", "direction"]),
@@ -271,6 +273,9 @@ impl Page for TapZonesPage {
         match (id, event) {
             ("zones", RowEvent::Choose(i)) => save(&self.store, cx, "tap zones", |s| s.tap_zones = TapZones::ALL[i]),
             ("corner", RowEvent::Switch(on)) => save(&self.store, cx, "the corner tap", |s| s.bookmark_corner = on),
+            ("reading_mark", RowEvent::Switch(on)) => {
+                save(&self.store, cx, "the reading mark", |s| s.reading_mark = on)
+            }
             ("rtl_page_turns", RowEvent::Switch(on)) => {
                 save(&self.store, cx, "RTL page turns", |s| s.rtl_page_turns = on)
             }
@@ -413,6 +418,9 @@ mod tests {
         let corner = zones.control("corner");
         tap(&mut zones, &t, screen, corner);
         assert!(!store.settings().bookmark_corner);
+        let mark = zones.control("reading_mark");
+        tap(&mut zones, &t, screen, mark);
+        assert!(!store.settings().reading_mark);
     }
 
     /// Choosing saves the default at once; the colour row is there only on
