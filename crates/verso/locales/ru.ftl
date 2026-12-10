@@ -160,6 +160,15 @@ bar-item-time-left-book = Время до конца книги
 bar-item-clock-24 = Часы (24 ч)
 bar-item-clock-12 = Часы (12 ч)
 bar-item-battery = Батарея
+reader-bar-pages-left =
+    { $count ->
+        [one] { $count } страница до конца
+        [few] { $count } страницы до конца
+        [many] { $count } страниц до конца
+       *[other] { $count } страницы до конца
+    }
+reader-bar-time-left-chapter = { $time } до конца главы
+reader-bar-time-left-book = { $time } до конца книги
 annotation-style-highlight = Выделение
 annotation-style-underline = Черта
 annotation-style-strikethrough = Зачёркивание

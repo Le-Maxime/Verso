@@ -127,6 +127,7 @@ impl Screen for Reader {
                 self.target,
                 self.pages,
                 &self.bars,
+                cx.l10n,
             );
             view.draw(cx, &data);
             return;
@@ -152,6 +153,7 @@ impl Screen for Reader {
                         self.target,
                         self.pages,
                         &self.bars,
+                        cx.l10n,
                     )
                     .chapter_starts();
                     self.bars.ticks = Some(ticks);
@@ -164,6 +166,7 @@ impl Screen for Reader {
                     self.target,
                     self.pages,
                     &self.bars,
+                    cx.l10n,
                 );
                 bars::draw(cx, layout, &geometry, &data, self.is_rtl());
                 log::debug!("bars drawn in {} us", started.elapsed().as_micros());

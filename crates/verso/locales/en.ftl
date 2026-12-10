@@ -150,6 +150,13 @@ bar-item-time-left-book = Time left in book
 bar-item-clock-24 = Clock (24 h)
 bar-item-clock-12 = Clock (12 h)
 bar-item-battery = Battery
+reader-bar-pages-left =
+    { $count ->
+        [one] { $count } page left
+       *[other] { $count } pages left
+    }
+reader-bar-time-left-chapter = { $time } left in chapter
+reader-bar-time-left-book = { $time } left in book
 annotation-style-highlight = Highlight
 annotation-style-underline = Underline
 annotation-style-strikethrough = Strikethrough

@@ -478,6 +478,7 @@ impl Reader {
                     self.target,
                     self.pages,
                     &self.bars,
+                    cx.l10n,
                 );
                 let before = view.visual_state();
                 let event = view.on_gesture(&g, cx.theme, &data);

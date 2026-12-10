@@ -2,11 +2,13 @@
 //! bar's width. Drawing lives in `screens::reader::bars`.
 use super::TextMap;
 use super::hidden::{Hidden, PageNumber};
-use super::speed::format_duration;
 use crate::clock::LocalTime;
 use crate::document::{PageMap, TocEntry};
+use crate::i18n::L10n;
 use crate::page_layout::BarItem;
 use crate::platform::Battery;
+use crate::screens::format;
+use std::borrow::Cow;
 
 /// What the bar items are computed from: the displayed page, the book, and
 /// the clock and battery as of the last reader redraw.
@@ -42,6 +44,8 @@ pub struct BarData<'a> {
     /// counts are the old layout's, so the items built on them are hidden
     /// until the full layout lands.
     pub pages_stale: bool,
+    /// The interface language the values are worded in.
+    pub l10n: L10n,
 }
 
 /// An item's text in two parts. `head` may end in "…" when space is short;
@@ -65,16 +69,16 @@ impl ItemText {
 impl BarData<'_> {
     /// The chapter around the page: (title, first page, end page). Before the
     /// first chapter it is the book itself up to that chapter.
-    fn chapter(&self) -> (&str, usize, usize) {
+    fn chapter(&self) -> (Cow<'_, str>, usize, usize) {
         let current = super::chapter(self.toc, self.page).map(|i| &self.toc[i]);
         let end = super::next_chapter(self.toc, self.page).map_or(self.pages, |i| self.toc[i].page);
         match current {
-            Some(c) => (c.title.as_str(), c.page, end),
+            Some(c) => (Cow::Borrowed(c.title.as_str()), c.page, end),
             None => (self.book_title(), 0, end),
         }
     }
-    fn book_title(&self) -> &str {
-        if self.title.trim().is_empty() { "Book" } else { self.title }
+    fn book_title(&self) -> Cow<'_, str> {
+        if self.title.trim().is_empty() { self.l10n.t("reader-book-fallback") } else { Cow::Borrowed(self.title) }
     }
     /// The hidden pages and ranges; none when the reader gave none.
     fn hidden(&self) -> &Hidden {
@@ -88,7 +92,7 @@ impl BarData<'_> {
     fn pages_left(&self, end: usize) -> String {
         let h = self.hidden();
         let left = h.main_before(end).saturating_sub(h.main_before(self.page + 1));
-        format!("{left} {} left", if left == 1 { "page" } else { "pages" })
+        self.l10n.count("reader-bar-pages-left", left)
     }
     /// The book percentage; the last main page always reads 100%.
     pub fn percent(&self) -> u32 {
@@ -105,17 +109,17 @@ impl BarData<'_> {
         if self.pages_stale {
             match item {
                 BarItem::PageTotal | BarItem::PagesLeft | BarItem::PageInChapter | BarItem::BookPage => return None,
-                BarItem::ChapterPagesLeft => return Some(ItemText::title(self.chapter().0)),
+                BarItem::ChapterPagesLeft => return Some(ItemText::title(&self.chapter().0)),
                 _ => {}
             }
         }
         Some(match item {
-            BarItem::ChapterTitle => ItemText::title(self.chapter().0),
+            BarItem::ChapterTitle => ItemText::title(&self.chapter().0),
             BarItem::ChapterPagesLeft => {
                 let (title, _, end) = self.chapter();
-                ItemText { head: title.to_owned(), tail: format!(" · {}", self.pages_left(end)), battery: None }
+                ItemText { head: title.into_owned(), tail: format!(" · {}", self.pages_left(end)), battery: None }
             }
-            BarItem::BookTitle => ItemText::title(self.book_title()),
+            BarItem::BookTitle => ItemText::title(&self.book_title()),
             BarItem::Author => ItemText::title(self.author.trim()),
             BarItem::PagesLeft => ItemText::short(self.pages_left(self.chapter().2)),
             BarItem::PageInChapter => match self.hidden().page_number(self.page) {
@@ -134,8 +138,12 @@ impl BarData<'_> {
                 Some(map) => ItemText::short(map.format_bar(self.page)?),
                 None => return self.text(BarItem::PageTotal),
             },
-            BarItem::TimeLeftChapter => ItemText::short(format!("{} left in chapter", self.time_left(true)?)),
-            BarItem::TimeLeftBook => ItemText::short(format!("{} left in book", self.time_left(false)?)),
+            BarItem::TimeLeftChapter => ItemText::short(
+                self.l10n.fmt("reader-bar-time-left-chapter", &[("time", self.time_left(true)?.into())]),
+            ),
+            BarItem::TimeLeftBook => {
+                ItemText::short(self.l10n.fmt("reader-bar-time-left-book", &[("time", self.time_left(false)?.into())]))
+            }
             BarItem::Clock24 => ItemText::short(self.clock?.h24()),
             BarItem::Clock12 => ItemText::short(self.clock?.h12()),
             BarItem::Battery => {
@@ -171,9 +179,11 @@ impl BarData<'_> {
     }
     fn time_left(&self, chapter: bool) -> Option<String> {
         let speed = self.speed.filter(|s| *s > 0.0)?;
-        let left = format_duration(self.chars_left(chapter)? as f32 / speed);
+        let seconds = self.chars_left(chapter)? as f32 / speed;
+        let left = format::duration(seconds, self.l10n);
         // "< 1 min" is already approximate.
-        Some(if self.speed_estimated && !left.starts_with('<') { format!("~{left}") } else { left })
+        let under_a_minute = (seconds / 60.0).round() < 1.0;
+        Some(if self.speed_estimated && !under_a_minute { format!("~{left}") } else { left })
     }
 
     /// Where chapters start along the book, as fractions 0..1 for the
@@ -482,6 +492,9 @@ mod tests {
         assert_eq!(text(&typical, BarItem::TimeLeftChapter), "~3 min left in chapter");
         let typical_end = BarData { speed_estimated: true, ..end };
         assert_eq!(text(&typical_end, BarItem::TimeLeftBook), "< 1 min left in book");
+        let russian = crate::i18n::locale("ru");
+        assert_eq!(text(&BarData { l10n: russian, ..typical }, BarItem::TimeLeftChapter), "~3 мин до конца главы");
+        assert_eq!(text(&BarData { l10n: russian, ..typical_end }, BarItem::TimeLeftBook), "< 1 мин до конца книги");
         let unknown = BarData { speed: None, ..BarData { offset: Some(7_000), text: Some(&map), ..data(&toc, 7) } };
         assert_eq!(unknown.text(BarItem::TimeLeftChapter), None);
     }

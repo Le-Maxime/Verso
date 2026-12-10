@@ -83,12 +83,12 @@ impl Screen for PageLayoutScreen {
     }
 
     fn draw(&mut self, cx: &mut DrawCx) {
-        let data = sample_data(&self.sample_toc);
+        let data = sample_data(&self.sample_toc, cx.l10n);
         self.view.draw(cx, &data);
     }
 
     fn on_gesture(&mut self, g: Gesture, cx: &mut EventCx) -> Action {
-        let data = sample_data(&self.sample_toc);
+        let data = sample_data(&self.sample_toc, cx.l10n);
         let before = self.view.visual_state();
         let before_layout = self.view.layout.clone();
         let event = self.view.on_gesture(&g, cx.theme, &data);

@@ -31,7 +31,16 @@ fn forward_turns_measure_reading_speed_and_it_is_saved_and_carried_over() -> any
     }
     assert_eq!(r.bars.speed.value(), None, "four samples aren't enough");
     let shown = |r: &Reader| {
-        let d = bar_data(&r.toc, &r.metadata, &r.page_map, r.shown.as_deref(), r.target, r.pages, &r.bars);
+        let d = bar_data(
+            &r.toc,
+            &r.metadata,
+            &r.page_map,
+            r.shown.as_deref(),
+            r.target,
+            r.pages,
+            &r.bars,
+            crate::i18n::L10n::english(),
+        );
         (d.speed, d.speed_estimated)
     };
     assert_eq!(shown(&r), (Some(crate::reader::speed::TYPICAL_CHARS_PER_SEC), true), "a typical speed meanwhile");

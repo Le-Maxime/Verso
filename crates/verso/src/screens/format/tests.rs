@@ -48,14 +48,15 @@ fn says_when_relative_to_now() {
 fn counts_take_each_plural_form() {
     let authors = |n| browse_counted(Browse::Authors, n, ru());
     let days = |n| ru().count("clock-ago-days", n);
-    for (n, author, day) in [
-        (1, "1 автор", "1 день назад"),
-        (2, "2 автора", "2 дня назад"),
-        (5, "5 авторов", "5 дней назад"),
-        (11, "11 авторов", "11 дней назад"),
-        (21, "21 автор", "21 день назад"),
+    let pages = |n| ru().count("reader-bar-pages-left", n);
+    for (n, author, day, page) in [
+        (1, "1 автор", "1 день назад", "1 страница до конца"),
+        (2, "2 автора", "2 дня назад", "2 страницы до конца"),
+        (5, "5 авторов", "5 дней назад", "5 страниц до конца"),
+        (11, "11 авторов", "11 дней назад", "11 страниц до конца"),
+        (21, "21 автор", "21 день назад", "21 страница до конца"),
     ] {
-        assert_eq!((authors(n), days(n)), (author.to_owned(), day.to_owned()), "{n}");
+        assert_eq!((authors(n), days(n), pages(n)), (author.to_owned(), day.to_owned(), page.to_owned()), "{n}");
     }
     assert_eq!(browse_counted(Browse::Authors, 3, en()), "3 authors");
     assert_eq!(browse_counted(Browse::Series, 1, en()), "1 series");
@@ -69,6 +70,22 @@ fn decimals_use_the_languages_separator() {
         assert_eq!((file_size(bytes, en()), file_size(bytes, ru())), (english.to_owned(), russian.to_owned()));
     }
     assert_eq!(decimal(12.345, 2, ru()), "12,35");
+}
+
+#[test]
+fn durations_read_naturally() {
+    for (seconds, english) in [
+        (0.0, "< 1 min"),
+        (29.0, "< 1 min"),
+        (31.0, "1 min"),
+        (12.0 * 60.0, "12 min"),
+        (59.0 * 60.0 + 40.0, "1 h"),
+        (65.0 * 60.0, "1 h 5 min"),
+        (320.0 * 60.0, "5 h 20 min"),
+    ] {
+        assert_eq!(duration(seconds, en()), english, "{seconds}");
+    }
+    assert_eq!(duration(65.0 * 60.0, ru()), "1 ч 5 мин");
 }
 
 #[test]

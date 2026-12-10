@@ -624,7 +624,7 @@ impl SetupScreen {
 
     /// Your page: the editor takes the gesture; a change is saved at once.
     fn layout_gesture(&mut self, g: &Gesture, cx: &mut EventCx) {
-        self.layout.on_gesture(g, cx.theme, &sample_data(&self.sample_toc));
+        self.layout.on_gesture(g, cx.theme, &sample_data(&self.sample_toc, cx.l10n));
         let layout = self.layout.layout.clone();
         let saved = self.store.settings().page_layout;
         if layout != saved && !self.save(cx, "settings-what-page-layout", |s| s.page_layout = layout) {
@@ -728,7 +728,7 @@ impl Screen for SetupScreen {
             self.next.draw(cx)
         }
         if page == Page::Layout {
-            self.layout.draw(cx, &sample_data(&self.sample_toc));
+            self.layout.draw(cx, &sample_data(&self.sample_toc, cx.l10n));
         }
     }
 

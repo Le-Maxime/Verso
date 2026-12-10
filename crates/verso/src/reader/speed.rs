@@ -102,17 +102,6 @@ impl Sampler {
     }
 }
 
-/// `< 1 min`, `12 min`, `1 h 5 min`, `2 h`.
-pub fn format_duration(seconds: f32) -> String {
-    let minutes = (seconds / 60.0).round() as u64;
-    match (minutes / 60, minutes % 60) {
-        (0, 0) => "< 1 min".into(),
-        (0, m) => format!("{m} min"),
-        (h, 0) => format!("{h} h"),
-        (h, m) => format!("{h} h {m} min"),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -207,16 +196,5 @@ mod tests {
         let skewed = ReadingSpeed { chars_per_sec: 269.0, samples: 6 };
         assert_eq!(ReadingSpeed::start(Some(skewed), Some(skewed)), ReadingSpeed::default());
         assert_eq!(ReadingSpeed::start(Some(skewed), Some(global)), started);
-    }
-
-    #[test]
-    fn durations_read_naturally() {
-        assert_eq!(format_duration(0.0), "< 1 min");
-        assert_eq!(format_duration(29.0), "< 1 min");
-        assert_eq!(format_duration(31.0), "1 min");
-        assert_eq!(format_duration(12.0 * 60.0), "12 min");
-        assert_eq!(format_duration(59.0 * 60.0 + 40.0), "1 h");
-        assert_eq!(format_duration(65.0 * 60.0), "1 h 5 min");
-        assert_eq!(format_duration(320.0 * 60.0), "5 h 20 min");
     }
 }

@@ -64,7 +64,7 @@ fn sample_page_map() -> &'static PageMap {
         ],
     })
 }
-pub(crate) fn sample_data(toc: &[TocEntry]) -> BarData<'_> {
+pub(crate) fn sample_data(toc: &[TocEntry], l10n: L10n) -> BarData<'_> {
     BarData {
         toc,
         title: "A Summer by the Sea",
@@ -75,6 +75,7 @@ pub(crate) fn sample_data(toc: &[TocEntry]) -> BarData<'_> {
         page_map: Some(sample_page_map()),
         clock: Some(LocalTime { hour: 9, minute: 41 }),
         battery: Some(Battery { percent: 80, charging: false }),
+        l10n,
         ..BarData::default()
     }
 }

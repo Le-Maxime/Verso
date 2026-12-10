@@ -283,7 +283,16 @@ fn text_sheet_previews_keep_the_anchor_refresh_calmly_and_save_nothing() {
         assert!(r.bars.pages_stale && !r.save_pending);
         assert_eq!((r.pages, r.target), (20, 5));
         // The bars place the chapter by the anchor's page, not the preview's.
-        let bars = bar_data(&r.toc, &r.metadata, &r.page_map, r.shown.as_deref(), r.target, r.pages, &r.bars);
+        let bars = bar_data(
+            &r.toc,
+            &r.metadata,
+            &r.page_map,
+            r.shown.as_deref(),
+            r.target,
+            r.pages,
+            &r.bars,
+            crate::i18n::L10n::english(),
+        );
         assert_eq!((bars.page, bars.progress), (5, 1234));
         assert!(commands.try_recv().is_err(), "nothing is read ahead from a preview");
     }

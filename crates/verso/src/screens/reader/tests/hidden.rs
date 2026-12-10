@@ -60,7 +60,16 @@ fn effective_switch_is_book_value_else_settings_default() {
         });
         let p = page_at(4, 4_000, Some(4_000));
         r.shown = Some(p);
-        let d = bar_data(&r.toc, &r.metadata, &r.page_map, r.shown.as_deref(), r.target, r.pages, &r.bars);
+        let d = bar_data(
+            &r.toc,
+            &r.metadata,
+            &r.page_map,
+            r.shown.as_deref(),
+            r.target,
+            r.pages,
+            &r.bars,
+            crate::i18n::L10n::english(),
+        );
         assert_eq!(d.progress, expected_progress, "case {i}");
         drop(r);
         remove_store(&name);
@@ -96,7 +105,16 @@ fn ranges_arriving_after_first_page_redraw_bars_and_correct_saved_progress() {
     });
     assert!(redraw, "bars showing Percent must redraw when hidden ranges arrive");
     assert!(r.save_pending, "next save must correct the raw progress saved before ranges arrived");
-    let d = bar_data(&r.toc, &r.metadata, &r.page_map, r.shown.as_deref(), r.target, r.pages, &r.bars);
+    let d = bar_data(
+        &r.toc,
+        &r.metadata,
+        &r.page_map,
+        r.shown.as_deref(),
+        r.target,
+        r.pages,
+        &r.bars,
+        crate::i18n::L10n::english(),
+    );
     assert_eq!((d.progress, d.percent()), (5_000, 50));
 
     // The next present saves main progress alongside raw_progress.
@@ -140,7 +158,16 @@ fn reopen_fast_path_first_page_is_not_converted_twice() {
         r.receive(Reply::Page(page_at(4, saved.raw_progress(), None)), cx);
         r.receive(Reply::TextMap { generation: 1, map: notes_text_map() }, cx);
     });
-    let d = bar_data(&r.toc, &r.metadata, &r.page_map, r.shown.as_deref(), r.target, r.pages, &r.bars);
+    let d = bar_data(
+        &r.toc,
+        &r.metadata,
+        &r.page_map,
+        r.shown.as_deref(),
+        r.target,
+        r.pages,
+        &r.bars,
+        crate::i18n::L10n::english(),
+    );
     assert_eq!(d.progress, 5_000, "fast-path progress must convert once (4000 -> 5000), not twice");
     assert_eq!(d.percent(), 50);
 
@@ -197,7 +224,17 @@ fn toggling_in_contents_changes_percentage_and_saves_per_book_value() {
         r.receive(Reply::TextMap { generation: 1, map: notes_text_map() }, cx);
     });
     assert_eq!(
-        bar_data(&r.toc, &r.metadata, &r.page_map, r.shown.as_deref(), r.target, r.pages, &r.bars).percent(),
+        bar_data(
+            &r.toc,
+            &r.metadata,
+            &r.page_map,
+            r.shown.as_deref(),
+            r.target,
+            r.pages,
+            &r.bars,
+            crate::i18n::L10n::english()
+        )
+        .percent(),
         40
     );
 
@@ -213,7 +250,16 @@ fn toggling_in_contents_changes_percentage_and_saves_per_book_value() {
         r.on_gesture(Gesture::Tap(toggle_pos), cx);
     });
     assert!(r.save_pending);
-    let d = bar_data(&r.toc, &r.metadata, &r.page_map, r.shown.as_deref(), r.target, r.pages, &r.bars);
+    let d = bar_data(
+        &r.toc,
+        &r.metadata,
+        &r.page_map,
+        r.shown.as_deref(),
+        r.target,
+        r.pages,
+        &r.bars,
+        crate::i18n::L10n::english(),
+    );
     assert_eq!((d.progress, d.percent()), (5_000, 50));
 
     r.after_present();
@@ -226,7 +272,16 @@ fn toggling_in_contents_changes_percentage_and_saves_per_book_value() {
         r.on_gesture(Gesture::Down(toggle_pos), cx);
         r.on_gesture(Gesture::Tap(toggle_pos), cx);
     });
-    let d = bar_data(&r.toc, &r.metadata, &r.page_map, r.shown.as_deref(), r.target, r.pages, &r.bars);
+    let d = bar_data(
+        &r.toc,
+        &r.metadata,
+        &r.page_map,
+        r.shown.as_deref(),
+        r.target,
+        r.pages,
+        &r.bars,
+        crate::i18n::L10n::english(),
+    );
     assert_eq!((d.progress, d.percent()), (4_000, 40));
     r.after_present();
     r.flush_position().unwrap();
@@ -249,7 +304,17 @@ fn open_book_without_own_value_follows_settings_default() {
         r.receive(Reply::TextMap { generation: 1, map: notes_text_map() }, cx);
     });
     assert_eq!(
-        bar_data(&r.toc, &r.metadata, &r.page_map, r.shown.as_deref(), r.target, r.pages, &r.bars).percent(),
+        bar_data(
+            &r.toc,
+            &r.metadata,
+            &r.page_map,
+            r.shown.as_deref(),
+            r.target,
+            r.pages,
+            &r.bars,
+            crate::i18n::L10n::english()
+        )
+        .percent(),
         40
     );
 
@@ -261,7 +326,17 @@ fn open_book_without_own_value_follows_settings_default() {
     assert!(r.effective_hide_notes());
     assert!(r.save_pending);
     assert_eq!(
-        bar_data(&r.toc, &r.metadata, &r.page_map, r.shown.as_deref(), r.target, r.pages, &r.bars).percent(),
+        bar_data(
+            &r.toc,
+            &r.metadata,
+            &r.page_map,
+            r.shown.as_deref(),
+            r.target,
+            r.pages,
+            &r.bars,
+            crate::i18n::L10n::english()
+        )
+        .percent(),
         50
     );
 
@@ -273,7 +348,17 @@ fn open_book_without_own_value_follows_settings_default() {
     r.sync_settings(&saved);
     assert!(!r.effective_hide_notes());
     assert_eq!(
-        bar_data(&r.toc, &r.metadata, &r.page_map, r.shown.as_deref(), r.target, r.pages, &r.bars).percent(),
+        bar_data(
+            &r.toc,
+            &r.metadata,
+            &r.page_map,
+            r.shown.as_deref(),
+            r.target,
+            r.pages,
+            &r.bars,
+            crate::i18n::L10n::english()
+        )
+        .percent(),
         40
     );
     drop(r);
@@ -333,7 +418,16 @@ fn the_last_main_page_reads_100_and_finishes_and_later_notes_neither_reread_nor_
     let mut r = notes_reader(name, BookState::default());
     place(&mut r, 4);
     tap_forward(&mut r, &t, Some(5));
-    let d = bar_data(&r.toc, &r.metadata, &r.page_map, r.shown.as_deref(), r.target, r.pages, &r.bars);
+    let d = bar_data(
+        &r.toc,
+        &r.metadata,
+        &r.page_map,
+        r.shown.as_deref(),
+        r.target,
+        r.pages,
+        &r.bars,
+        crate::i18n::L10n::english(),
+    );
     assert_eq!((d.page, d.percent(), d.fraction()), (5, 100, 1.0));
     assert!(r.finished && saved_label(&mut r).finished, "the last main page marks the book finished");
     // On into the notes after it: no end sheet.
@@ -525,7 +619,16 @@ fn section(position: &str) -> HiddenSection {
 
 /// Percentage, page total and characters left in the book on page 4.
 fn counts(r: &Reader) -> (u32, String, Option<u64>) {
-    let d = bar_data(&r.toc, &r.metadata, &r.page_map, r.shown.as_deref(), r.target, r.pages, &r.bars);
+    let d = bar_data(
+        &r.toc,
+        &r.metadata,
+        &r.page_map,
+        r.shown.as_deref(),
+        r.target,
+        r.pages,
+        &r.bars,
+        crate::i18n::L10n::english(),
+    );
     (d.percent(), r.bars.hidden.label(4, 10), d.chars_left(false))
 }
 
