@@ -105,6 +105,13 @@ fn the_passage_bar_floats_beside_the_selection_on_every_screen() {
         let lower = line(h - t.mm(20.0));
         let longest = "x".repeat(QUERY_LIMIT);
         let whole = Rect::new(t.mm(4.0), t.mm(8.0), w - t.mm(8.0), h - t.mm(12.0));
+        let mut text = crate::gfx::TextRenderer::new();
+        for &l10n in crate::i18n::locales() {
+            let bar = SelectionActions::new(&t, screen, upper, &longest, l10n);
+            let wide: Vec<_> =
+                bar.label_fits(&t, &mut text).into_iter().filter(|(_, needed, room)| needed > room).collect();
+            assert!(wide.is_empty(), "{w}×{h} ({}): labels wider than their cells: {wide:?}", l10n.code());
+        }
         for (selection, placement) in [(upper, "below"), (lower, "above"), (whole, "docked")] {
             let mut bar = SelectionActions::new(&t, screen, selection, &longest, L10n::default());
             let r = bar.rect();

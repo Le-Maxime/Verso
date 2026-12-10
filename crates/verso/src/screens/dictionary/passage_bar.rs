@@ -7,7 +7,7 @@ use super::{
 use crate::{
     annotations::Mark,
     geom::Rect,
-    gfx::{HAlign, Icon, Weight},
+    gfx::{HAlign, Icon, TextStyle, Weight},
     i18n::L10n,
     platform::RefreshMode,
     ui::{
@@ -59,12 +59,14 @@ pub struct SelectionActions {
     outside: bool,
     /// In place of the cells after a long-press on Highlight.
     picker: Option<StylePicker>,
+    /// The cells' labels, in the language the bar was built in.
+    labels: [std::borrow::Cow<'static, str>; CELLS],
 }
 impl SelectionActions {
     /// Below `selection` (the passage's bounding box) if there's room,
     /// otherwise above it, leaving room for the handles; a passage that
     /// fills the page gets the bar at the bottom margin.
-    pub fn new(t: &Theme, screen: Rect, selection: Rect, text: &str, _l10n: L10n) -> Self {
+    pub fn new(t: &Theme, screen: Rect, selection: Rect, text: &str, l10n: L10n) -> Self {
         let m = t.margin;
         let w = (screen.w - 2 * m).min(t.mm(115.0));
         let h = t.mm(11.5);
@@ -87,7 +89,40 @@ impl SelectionActions {
             let w = if i + 1 == CELLS { inner.right() - x } else { cell_w };
             Rect::new(x, inner.y, w, inner.h)
         });
-        Self { rect, cells, long: too_long(text), pressed: None, press: Press::default(), outside: false, picker: None }
+        Self {
+            rect,
+            cells,
+            long: too_long(text),
+            pressed: None,
+            press: Press::default(),
+            outside: false,
+            picker: None,
+            labels: SELECTION_ACTIONS.map(|(_, key, _)| l10n.t(key)),
+        }
+    }
+    fn label_style(t: &Theme) -> TextStyle {
+        t.caption.weight(Weight::SemiBold)
+    }
+    /// Where each label goes in its cell: the cell less a little padding.
+    fn label_width(t: &Theme, cell: Rect) -> i32 {
+        cell.w - t.mm(1.0)
+    }
+    /// A label too wide for its cell shrinks, as a button's does
+    /// (Russian «Расширить» on a 6" screen).
+    fn fitted_style(t: &Theme, text: &mut crate::gfx::TextRenderer, label: &str, cell: Rect) -> TextStyle {
+        crate::ui::widgets::button::shrink_to_fit(text, label, Self::label_style(t), Self::label_width(t, cell))
+    }
+    /// Each label, the width it needs and the width its cell has.
+    #[cfg(test)]
+    pub(crate) fn label_fits(&self, t: &Theme, text: &mut crate::gfx::TextRenderer) -> Vec<(String, i32, i32)> {
+        self.labels
+            .iter()
+            .zip(self.cells)
+            .map(|(label, cell)| {
+                let style = Self::fitted_style(t, text, label, cell);
+                (label.to_string(), text.width(label, style).ceil() as i32, Self::label_width(t, cell))
+            })
+            .collect()
     }
     #[cfg(test)]
     pub(crate) fn rect(&self) -> Rect {
@@ -184,10 +219,10 @@ impl SelectionActions {
             cx.canvas.stroke_rounded_rect(r, radius, t.border as f32, INK);
             return;
         }
-        let label_style = t.caption.weight(Weight::SemiBold);
+        let label_style = Self::label_style(t);
         let (icon, gap) = (t.icon_small, t.mm(0.9));
         let label_h = label_style.line_height().ceil() as i32;
-        for (i, ((glyph, label_key, _), cell)) in SELECTION_ACTIONS.iter().zip(self.cells).enumerate() {
+        for (i, ((glyph, _, _), cell)) in SELECTION_ACTIONS.iter().zip(self.cells).enumerate() {
             let primary = i == 0;
             let pressed = self.pressed == Some(i) && self.press.is_down();
             // Pressed cells invert, like buttons.
@@ -207,8 +242,9 @@ impl SelectionActions {
             }
             let top = cell.y + (cell.h - icon - gap - label_h) / 2;
             cx.icon(*glyph, Rect::new(cell.x, top, cell.w, icon), icon, fg);
-            let text = Rect::new(cell.x + t.mm(0.5), top + icon + gap, cell.w - t.mm(1.0), label_h);
-            cx.line(&cx.l10n.t(label_key), label_style.gray(fg), text, HAlign::Center);
+            let text = Rect::new(cell.x + t.mm(0.5), top + icon + gap, Self::label_width(t, cell), label_h);
+            let style = Self::fitted_style(t, cx.text, &self.labels[i], cell);
+            cx.line(&self.labels[i], style.gray(fg), text, HAlign::Center);
         }
         cx.canvas.stroke_rounded_rect(r, radius, t.border as f32, INK);
     }

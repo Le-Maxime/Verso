@@ -257,14 +257,17 @@ fn a_wake_waits_for_wifi_to_reconnect() {
 fn wifi_off_is_quiet_unless_asked() {
     let b = bench(serve(MANIFEST, SIG));
     b.install("0.1.0", false, &[]);
-    for (link, problem) in [(0, CheckError::WifiOff), (1, CheckError::NotConnected)] {
+    for (link, problem, note) in [
+        (0, CheckError::WifiOff, "Wi-Fi is off. Turn it on to check."),
+        (1, CheckError::NotConnected, "Wi-Fi hasn’t connected to a network yet."),
+    ] {
         b.link.store(link, Ordering::Relaxed);
         b.check(false);
         assert_eq!(b.updates.status().problem, None);
         assert_eq!(b.updates.status().state, State::default(), "an automatic check without Wi-Fi isn't an attempt");
         b.check(true);
         assert_eq!(b.updates.status().problem, Some(problem.clone()));
-        assert_eq!(b.note(), format::check_error_plain(&problem, L10n::default()));
+        assert_eq!(b.note(), note);
     }
     assert!(b.server.paths().is_empty(), "never touched the network");
     assert!(b.root.path().join(check::STATE_PATH).metadata().is_err());

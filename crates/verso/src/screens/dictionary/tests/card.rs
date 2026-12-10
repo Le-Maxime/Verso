@@ -2,7 +2,7 @@
 //! it expands, and when the pager shows.
 
 use super::*;
-use crate::screens::dictionary::content::{content, forms_hint};
+use crate::screens::dictionary::content::content;
 
 #[test]
 fn a_russian_miss_offers_word_forms_while_the_pack_is_offered() {
@@ -28,7 +28,7 @@ fn a_russian_miss_offers_word_forms_while_the_pack_is_offered() {
     let mut lookup = card("читала", Some(forms_pack()));
     assert_eq!(lookup.download.label, "Download (2.8 MB)");
     let blocks = content(&lookup.state, false, false, &[], lookup.forms_hint(), &t, L10n::default());
-    assert!(blocks.iter().any(|b| matches!(b, StyledBlock::Paragraph(p) if p.text == forms_hint(L10n::default()))));
+    assert!(blocks.iter().any(|b| matches!(b, StyledBlock::Paragraph(p) if p.text == "Russian word forms find base forms like читать for читала.")));
     let download = lookup.download.rect().center();
     let event = tap(&mut lookup, download, &t, screen);
     assert!(matches!(event, Some(LookupEvent::Install(m)) if m.id == "wordforms-ru"));

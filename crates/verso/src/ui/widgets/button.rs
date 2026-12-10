@@ -30,12 +30,19 @@ pub fn fit_label(
     let mut pad = t.mm(2.0);
     if w > (width - 2 * pad) as f32 {
         pad = t.mm(1.0);
-        let fit = (width - 2 * pad) as f32 / w.max(1.0);
-        if fit < 1.0 {
-            style.size = (style.size * fit.max(0.85)).floor();
-        }
+        style = shrink_to_fit(text, label, style, width - 2 * pad);
     }
     (style, pad)
+}
+
+/// `style`, shrunk to at most 85% so `label` fits `width`, as button
+/// labels are; past that the label is cut short.
+pub fn shrink_to_fit(text: &mut TextRenderer, label: &str, mut style: TextStyle, width: i32) -> TextStyle {
+    let fit = width as f32 / text.width(label, style).max(1.0);
+    if fit < 1.0 {
+        style.size = (style.size * fit.max(0.85)).floor();
+    }
+    style
 }
 
 pub struct Button {

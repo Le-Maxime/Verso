@@ -73,26 +73,139 @@ fn decimals_use_the_languages_separator() {
 
 #[test]
 fn update_failures_have_a_heading_and_plain_words() {
-    let space = DownloadError::NotEnoughSpace { needed: 2_400_000_000, free: 0 };
-    assert_eq!(download_error_title(&space, en()), "Not enough space");
-    assert!(download_error_plain(&space, en()).contains("2.4 GB"), "{}", download_error_plain(&space, en()));
-    let needed = 2_000_000;
-    let short = DownloadError::NotEnoughSpace { needed, free: needed - 1 };
-    let wifi = DownloadError::Check(CheckError::WifiOff);
-    assert_eq!(download_error_title(&wifi, en()), "Wi-Fi is off");
-    for (error, plain) in [
-        (short, "The update needs 0.1 MB more space on the Kindle. Remove some books and try again."),
-        (DownloadError::LowBattery(12), "The battery is at 12%. Charge it to 20% or plug in a charger to update."),
-        (DownloadError::Network(FetchError::Timeout), "The download was interrupted. Try again to continue it."),
-        (wifi, "Turn on Wi-Fi in Settings → Wi-Fi & transfer, then try again."),
+    use FetchError as F;
+    use verso_update::check::Refusal;
+    let v = |s: &str| s.parse::<verso_update::Version>().unwrap();
+    let stale = Refusal::Stale { offered: v("0.1.0"), seen: v("0.2.0") };
+    for (error, title, plain) in [
+        (
+            DownloadError::Check(CheckError::WifiOff),
+            "Wi-Fi is off",
+            "Turn on Wi-Fi in Settings → Wi-Fi & transfer, then try again.",
+        ),
+        (
+            DownloadError::Check(CheckError::NotConnected),
+            "Wi-Fi isn’t connected",
+            "Wi-Fi is on but hasn’t joined a network yet. Try again in a moment.",
+        ),
+        (
+            DownloadError::Check(CheckError::NoConnection),
+            "Couldn’t connect to Wi-Fi",
+            "Couldn’t connect to Wi-Fi. Check that a saved network is in range.",
+        ),
+        (
+            DownloadError::Check(CheckError::Fetch(F::Tls("expired".into()))),
+            "Couldn’t connect securely",
+            "Couldn’t connect securely. Check the Kindle’s date and time.",
+        ),
+        (
+            DownloadError::Check(CheckError::Fetch(F::Timeout)),
+            "Couldn’t reach the update server",
+            "The update server took too long to answer.",
+        ),
+        (
+            DownloadError::Check(CheckError::Release(ReleaseError::Manifest("bad".into()))),
+            "The update failed verification",
+            "The release information was damaged, so nothing was downloaded. Try again later.",
+        ),
+        (
+            DownloadError::Check(CheckError::Release(ReleaseError::BadSignature)),
+            "The update failed verification",
+            "The release isn’t signed by Verso, so nothing was downloaded.",
+        ),
+        (
+            DownloadError::Check(CheckError::Refused(stale)),
+            "This update can’t be installed",
+            "The server offered an older release than before, so it was ignored.",
+        ),
+        (
+            DownloadError::Check(CheckError::Unread),
+            "Couldn’t read the update records",
+            "Couldn’t read Verso’s update records. Try again in a minute.",
+        ),
+        (
+            DownloadError::LowBattery(12),
+            "The battery is low",
+            "The battery is at 12%. Charge it to 20% or plug in a charger to update.",
+        ),
+        (
+            DownloadError::NotEnoughSpace { needed: 2_000_000, free: 1_999_999 },
+            "Not enough space",
+            "The update needs 0.1 MB more space on the Kindle. Remove some books and try again.",
+        ),
+        (
+            DownloadError::DiskFull,
+            "Not enough space",
+            "The Kindle’s storage filled up during the download. Remove some books and try again.",
+        ),
+        (DownloadError::UpToDate, "Already up to date", "Verso is already up to date."),
+        (
+            DownloadError::ReleaseChanged(v("0.5.0")),
+            "A newer version came out",
+            "Verso 0.5.0 came out in the meantime. Update again to get it.",
+        ),
+        (
+            DownloadError::Module(ModuleRefusal::UpdateFirst),
+            "Update Verso first",
+            "This download needs the newest Verso. Update Verso, then try again.",
+        ),
+        (DownloadError::Module(ModuleRefusal::Installed), "Already installed", "This download is already installed."),
+        (DownloadError::Module(ModuleRefusal::Unknown), "Not available", "This download isn’t offered any more."),
+        (DownloadError::NotInstalled, "Already removed", "This download isn’t installed."),
+        (
+            DownloadError::Network(F::Timeout),
+            "The download stopped",
+            "The download was interrupted. Try again to continue it.",
+        ),
+        (
+            DownloadError::Damaged("hash".into()),
+            "The update failed verification",
+            "The downloaded update was damaged, so nothing was changed. Try again later.",
+        ),
+        (
+            DownloadError::Storage("io".into()),
+            "Couldn’t save the update",
+            "Couldn’t save the update on the Kindle’s storage.",
+        ),
+        (DownloadError::Cancelled, "Update cancelled", "Update cancelled."),
     ] {
-        assert_eq!(download_error_plain(&error, en()), plain);
+        assert_eq!(
+            (download_error_title(&error, en()), download_error_plain(&error, en())),
+            (title.into(), plain.into())
+        );
+    }
+    // What a check saved, under Updates.
+    for (failure, plain) in [
+        (CheckFailure::WifiOff, "Wi-Fi is off. Turn it on to check."),
+        (CheckFailure::NotConnected, "Wi-Fi hasn’t connected to a network yet."),
+        (CheckFailure::NoConnection, "Couldn’t connect to Wi-Fi. Check that a saved network is in range."),
+        (CheckFailure::Timeout, "The update server took too long to answer."),
+        (CheckFailure::Unreachable, "Couldn’t reach the update server. Is the network online?"),
+        (CheckFailure::Tls, "Couldn’t connect securely. Check the Kindle’s date and time."),
+        (CheckFailure::NotFound, "No release was found on the update server."),
+        (CheckFailure::Status(503), "The update server had a problem (error 503)."),
+        (CheckFailure::TooLarge, "The update server sent an unexpectedly large file."),
+        (CheckFailure::Insecure, "The update address isn’t secure (HTTPS)."),
+        (CheckFailure::Download, "Couldn’t download the release information."),
+        (CheckFailure::NoKeys, "This build has no release keys, so it can’t check."),
+        (CheckFailure::NeedsNewer, "This release needs a newer Verso. Install it by hand."),
+        (CheckFailure::Manifest, "The release information is damaged."),
+        (CheckFailure::Unsigned, "The release isn’t signed by Verso, so it was ignored."),
+        (CheckFailure::Stale, "The server offered an older release than before, so it was ignored."),
+        (CheckFailure::Unread, "Couldn’t read Verso’s update records. Try again in a minute."),
+        (CheckFailure::Unknown, "The last check failed."),
+    ] {
+        assert_eq!(check_failure(failure, en()), plain, "{failure:?}");
     }
     for (reason, text) in [
         (Reason::Requested, None),
+        (Reason::Exit(3), Some("It stopped with error 3 while starting.")),
         (Reason::Signal(6), Some("It stopped on an internal error while starting.")),
         (Reason::Signal(11), Some("It crashed while starting (signal 11).")),
         (Reason::Hang, Some("It didn’t open within two minutes.")),
+        (Reason::Interrupted, Some("It was interrupted twice while starting, for example by a restart.")),
+        (Reason::Install, Some("Its files couldn’t be put in place.")),
+        (Reason::Other("odd".into()), Some("The launcher gave the reason “odd”.")),
     ] {
         assert_eq!(rollback_reason(&reason, en()).as_deref(), text);
     }
@@ -101,22 +214,47 @@ fn update_failures_have_a_heading_and_plain_words() {
 #[test]
 fn online_errors_name_the_service() {
     use FetchError as F;
-    for (error, title) in [
-        (OnlineError::WifiOff, "Wi-Fi is off"),
-        (OnlineError::Connecting, "Wi-Fi is still connecting"),
-        (OnlineError::NoConnection, "Couldn’t connect to Wi-Fi"),
-        (OnlineError::Fetch(F::Tls("expired".into())), "Couldn’t make a secure connection"),
-        (OnlineError::Fetch(F::Timeout), "Wikipedia took too long to answer"),
-        (OnlineError::Fetch(F::Unreachable("dns".into())), "Couldn’t reach Wikipedia"),
-        (OnlineError::Fetch(F::Status(429)), "Wikipedia is busy"),
-        (OnlineError::Fetch(F::Status(503)), "Wikipedia had a problem"),
-        (OnlineError::Fetch(F::TooLarge(1)), "Wikipedia had a problem"),
-        (OnlineError::Unauthorized, "Wikipedia rejected the API key"),
-        (OnlineError::QuotaExceeded, "Wikipedia quota exceeded"),
-        (OnlineError::TextTooLong, "Too long to translate"),
+    for (error, title, plain) in [
+        (OnlineError::WifiOff, "Wi-Fi is off", "Turn it on from the top drawer or Kindle settings, then retry."),
+        (OnlineError::Connecting, "Wi-Fi is still connecting", "Try again in a moment."),
+        (OnlineError::NoConnection, "Couldn’t connect to Wi-Fi", "Check that a saved network is in range, then retry."),
+        (
+            OnlineError::Fetch(F::Tls("expired".into())),
+            "Couldn’t make a secure connection",
+            "Check that the Kindle’s date and time are right, then retry.",
+        ),
+        (OnlineError::Fetch(F::Timeout), "Wikipedia took too long to answer", "The connection may be slow."),
+        (
+            OnlineError::Fetch(F::Unreachable("dns".into())),
+            "Couldn’t reach Wikipedia",
+            "This network may have no internet access.",
+        ),
+        (
+            OnlineError::Fetch(F::Status(429)),
+            "Wikipedia is busy",
+            "Too many requests from this network. Wait a minute, then retry.",
+        ),
+        (OnlineError::Fetch(F::Status(503)), "Wikipedia had a problem", "It answered with error 503. Try again later."),
+        (OnlineError::Fetch(F::TooLarge(1)), "Wikipedia had a problem", "The answer is too large to show."),
+        (OnlineError::Refused("bad".into()), "Wikipedia had a problem", "It answered “bad”. Try again later."),
+        (OnlineError::Unreadable, "Wikipedia had a problem", "The answer couldn’t be read."),
+        (
+            OnlineError::Unauthorized,
+            "Wikipedia rejected the API key",
+            "Check your DeepL API key in Settings → Dictionaries & translation → Translate, or paste it in Wi-Fi transfer.",
+        ),
+        (
+            OnlineError::QuotaExceeded,
+            "Wikipedia quota exceeded",
+            "You’ve reached your monthly character limit. Switch to Google in Settings, or try again later.",
+        ),
+        (OnlineError::NoArticle, "No article found", "It may have been moved or deleted."),
+        (OnlineError::QueryTooLong, "Too long to look up", "Look up a few words at a time."),
+        (OnlineError::TextTooLong, "Too long to translate", "Select up to 4,000 characters at a time."),
+        (OnlineError::SameLanguage, "Both languages are the same", "Choose another language."),
     ] {
         assert_eq!(online_error_title(&error, "Wikipedia", en()), title, "{error:?}");
-        assert!(!online_error_plain(&error, en()).is_empty(), "{error:?}");
+        assert_eq!(online_error_plain(&error, en()), plain, "{error:?}");
     }
 }
 
@@ -155,7 +293,33 @@ fn series_label_isolates_rtl_series() {
 }
 
 #[test]
-fn every_page_bar_item_has_its_own_name() {
+fn every_page_bar_item_and_sort_has_its_own_name() {
     let labels: std::collections::HashSet<_> = BarItem::ALL.iter().map(|&i| bar_item_label(i, en())).collect();
     assert_eq!(labels.len(), BarItem::ALL.len());
+    for (sort, label) in [
+        (Sort::Title, "Title"),
+        (Sort::Author, "Author"),
+        (Sort::Series, "Series"),
+        (Sort::RecentlyRead, "Recently read"),
+        (Sort::RecentlyAdded, "Recently added"),
+    ] {
+        assert_eq!(sort_label(sort, en()), label);
+    }
+}
+
+#[test]
+fn a_failed_switch_names_the_switch() {
+    for (error, text) in [
+        (NetError::WifiOff, "Couldn't turn Wi-Fi off"),
+        (NetError::WifiOn, "Couldn't turn Wi-Fi on"),
+        (NetError::BluetoothSwitch, "Couldn't switch Bluetooth"),
+        (NetError::BluetoothOn, "Couldn't turn Bluetooth on"),
+        (NetError::BluetoothOff, "Couldn't turn Bluetooth off"),
+        (NetError::WifiOrSsh, "Couldn't switch Wi-Fi or SSH"),
+        (NetError::SshStopWifiLeftOn, "Couldn't stop SSH. Wi-Fi left on."),
+        (NetError::SshStart, "Couldn't start SSH"),
+        (NetError::SshStop, "Couldn't stop SSH"),
+    ] {
+        assert_eq!(net_error(error, en()), text);
+    }
 }

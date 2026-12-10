@@ -184,7 +184,7 @@ fn opens<P: Page>(parent: &mut SettingsPage<P>, row: RowId, id: PageId, t: &Them
     draw(parent, t, screen);
     let rect = parent.control(row);
     let (Action::Push(mut page), _) = tap(parent, t, screen, rect) else { panic!("{row} opens {id:?}") };
-    assert_eq!(page.name(), id.title(crate::i18n::L10n::default()));
+    assert_eq!(page.name(), id.log_name());
     draw(page.as_mut(), t, screen);
     assert!(matches!(tap(page.as_mut(), t, screen, back(t)).0, Action::Pop), "{id:?}'s Back");
 }
@@ -200,7 +200,7 @@ fn every_page_opens_from_its_row_and_back_returns() {
     for (i, id) in PageId::CATEGORIES.into_iter().enumerate() {
         let row = list.row_rect(i);
         let (Action::Push(mut page), _) = tap(&mut list, &t, screen, row) else { panic!("row {i} opens {id:?}") };
-        assert_eq!(page.name(), id.title(crate::i18n::L10n::default()));
+        assert_eq!(page.name(), id.log_name());
         draw(page.as_mut(), &t, screen);
         assert!(matches!(tap(page.as_mut(), &t, screen, back(&t)).0, Action::Pop), "{id:?}'s Back");
     }
@@ -236,6 +236,8 @@ fn every_page_opens_from_its_row_and_back_returns() {
     opens(&mut sync, "options", PageId::ProgressSyncOptions, &t, screen);
     for id in PageId::ALL {
         assert_eq!(id.parent().is_none(), PageId::CATEGORIES.contains(&id), "{id:?}");
+        // The log names are the English titles, written out.
+        assert_eq!(id.title(crate::i18n::L10n::english()), id.log_name(), "{id:?}");
     }
 }
 

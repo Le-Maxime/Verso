@@ -262,7 +262,7 @@ fn the_corner_and_the_menu_ribbon_toggle_the_bookmark_without_rendering_the_page
             l10n: L10n::default(),
         },
     );
-    assert_eq!(toast.map(|t| t.text).as_deref(), Some(annotations::not_ready(L10n::default()).as_ref()));
+    assert_eq!(toast.map(|t| t.text).as_deref(), Some("Highlights aren't ready to save yet. Try again in a moment."));
     r.annotations.pending = false;
     r.overlay = Overlay::None;
     // A bookmark with a note is removed only after asking.

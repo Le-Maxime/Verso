@@ -544,7 +544,7 @@ fn progress_label(
 
 /// The menu's two panels, for `screens/fit_tests.rs`.
 #[cfg(test)]
-pub(super) fn fit_samples(t: &Theme, screen: Rect, text: &mut TextRenderer, _l10n: L10n) -> Vec<crate::ui::fit::Parts> {
+pub(super) fn fit_samples(t: &Theme, screen: Rect, text: &mut TextRenderer, l10n: L10n) -> Vec<crate::ui::fit::Parts> {
     use crate::ui::fit::Parts;
     let m =
         ReaderMenu::new(t, screen, "A long book title that will not fit the top bar", 10, 100, BookKind::Text, false);
@@ -556,11 +556,44 @@ pub(super) fn fit_samples(t: &Theme, screen: Rect, text: &mut TextRenderer, _l10
     let long_label = "Introductio… · 100%";
     let needed = text.width(long_label, t.small).ceil() as i32;
     let progress_room = Rect { w: t.mm(36.0).min(m.info.w / 2), ..m.info };
-    vec![
+    let mut samples = vec![
         Parts::new("ReaderMenu top", m.top_panel, top),
         Parts::new("ReaderMenu", m.panel, buttons),
         Parts::new("ReaderMenu progress", m.panel, []).title(progress_room, needed),
-    ]
+    ];
+    // The pills' labels in this language, each in its part of the pill:
+    // text only on narrow portrait (shrunk if need be), with an icon
+    // otherwise. Layout is icon-only when narrow.
+    let width = |text: &mut TextRenderer, key: &str, style| text.width(&l10n.t(key), style).ceil() as i32;
+    let room = |r: Rect, pad: i32| r.inset_xy(pad, 0);
+    let cap = m.text_rect.inset(t.mm(PILL_INSET_MM));
+    let contents = m.contents_rect.expect("a text book has Contents");
+    let nav = [
+        ("ReaderMenu Contents", contents, "reader-menu-contents"),
+        ("ReaderMenu Notes", m.notes_rect, "reader-menu-notes"),
+    ];
+    let view = width(text, "reader-menu-view", t.button);
+    if m.narrow {
+        let pad = t.mm(1.2) + t.border / 2;
+        for (name, rect, key) in nav {
+            let label = l10n.t(key);
+            let style = nav_label_style(t, text, &label, rect.w - 2 * pad);
+            let needed = text.width(&label, style).ceil() as i32;
+            samples.push(Parts::new(name, m.panel, []).title(room(rect, pad), needed));
+        }
+        samples.push(Parts::new("ReaderMenu View", m.panel, []).title(room(cap, t.mm(1.0)), view));
+    } else {
+        let (icon, nav_gap, app_gap) = (t.mm(ACTION_ICON_MM), t.mm(NAV_ICON_GAP_MM), t.mm(APP_ICON_GAP_MM));
+        for (name, rect, key) in nav {
+            let needed = icon + nav_gap + width(text, key, t.button);
+            samples.push(Parts::new(name, m.panel, []).title(room(rect, t.mm(1.2)), needed));
+        }
+        let view_needed = view + app_gap + t.mm(CHEVRON_MM);
+        samples.push(Parts::new("ReaderMenu View", m.panel, []).title(room(cap, t.mm(1.0)), view_needed));
+        let layout = icon + app_gap + width(text, "reader-menu-layout", t.button);
+        samples.push(Parts::new("ReaderMenu Layout", m.panel, []).title(room(m.layout_rect, t.mm(1.2)), layout));
+    }
+    samples
 }
 
 #[cfg(test)]
@@ -607,51 +640,16 @@ mod tests {
                     assert!(a.intersect(b).is_none(), "{w}x{h}@{dpi}: {a:?} overlaps {b:?}");
                 }
             }
-            let inset = t.mm(PILL_INSET_MM);
+            // Aa in its cap; the labels, in every language, are in `fit_samples`.
+            let cap = text_r.inset(t.mm(PILL_INSET_MM)).w - 2 * t.mm(1.0);
             let aa_w = text.width("Aa", aa_style(&t)).ceil() as i32;
-            for &l10n in crate::i18n::locales() {
-                let code = l10n.code();
-                let view_lbl = l10n.t("reader-menu-view");
-                let view_w = text.width(&view_lbl, t.button).ceil() as i32;
-                let contents_lbl = l10n.t("reader-menu-contents");
-                let notes_lbl = l10n.t("reader-menu-notes");
-                let layout_lbl = l10n.t("reader-menu-layout");
-                if expect_narrow {
-                    // Narrow portrait: text-only nav, chevronless Aa/View, icon-only Layout >= 11.5 mm.
-                    assert!(layout.w >= t.mm(11.5), "{w}x{h}@{dpi} ({code}): layout width {}", layout.w);
-                    assert!(aa_w <= text_r.inset(inset).w - 2 * t.mm(1.0), "{w}x{h}@{dpi} ({code}): Aa too wide");
-                    assert!(view_w <= text_r.inset(inset).w - 2 * t.mm(1.0), "{w}x{h}@{dpi} ({code}): View too wide");
-                    let pad = t.mm(1.2) + t.border / 2;
-                    for (rect, label) in [(contents, contents_lbl.as_ref()), (notes, notes_lbl.as_ref())] {
-                        let style = nav_label_style(&t, &mut text, label, rect.w - 2 * pad);
-                        let lw = text.width(label, style).ceil() as i32;
-                        assert!(lw <= rect.w - 2 * pad, "{w}x{h}@{dpi} ({code}): {label} ({lw}px) overflows {rect:?}");
-                    }
-                } else {
-                    let icon_sz = t.mm(ACTION_ICON_MM);
-                    let nav_gap = t.mm(NAV_ICON_GAP_MM);
-                    let app_gap = t.mm(APP_ICON_GAP_MM);
-                    for (rect, label) in [(contents, contents_lbl.as_ref()), (notes, notes_lbl.as_ref())] {
-                        let needed = icon_sz + nav_gap + text.width(label, t.button).ceil() as i32;
-                        assert!(
-                            needed <= rect.w - 2 * t.mm(1.2),
-                            "{w}x{h}@{dpi} ({code}): {label} ({needed}px) overflows {rect:?}"
-                        );
-                    }
-                    for (name, cap_w) in [("Aa", aa_w), (view_lbl.as_ref(), view_w)] {
-                        let cap_needed = cap_w + app_gap + t.mm(CHEVRON_MM);
-                        assert!(
-                            cap_needed <= text_r.inset(inset).w - 2 * t.mm(1.0),
-                            "{w}x{h}@{dpi} ({code}): {name}+chevron ({cap_needed}px) overflows {:?}",
-                            text_r.inset(inset)
-                        );
-                    }
-                    let lay_needed = icon_sz + app_gap + text.width(&layout_lbl, t.button).ceil() as i32;
-                    assert!(
-                        lay_needed <= layout.w - 2 * t.mm(1.2),
-                        "{w}x{h}@{dpi} ({code}): Layout ({lay_needed}px) overflows {layout:?}"
-                    );
-                }
+            if expect_narrow {
+                // Narrow portrait: chevronless Aa, icon-only Layout >= 11.5 mm.
+                assert!(layout.w >= t.mm(11.5), "{w}x{h}@{dpi}: layout width {}", layout.w);
+                assert!(aa_w <= cap, "{w}x{h}@{dpi}: Aa too wide");
+            } else {
+                let cap_needed = aa_w + t.mm(APP_ICON_GAP_MM) + t.mm(CHEVRON_MM);
+                assert!(cap_needed <= cap, "{w}x{h}@{dpi}: Aa+chevron ({cap_needed}px) overflows {cap}px");
             }
         }
     }
