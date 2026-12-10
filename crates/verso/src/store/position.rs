@@ -3,7 +3,7 @@
 //! Reading statistics ride the same FIFO, best effort: a failed write is
 //! logged and retried at the next barrier, never reported. Their derived
 //! files wait until the queue is idle, after the barrier's acknowledgement.
-use super::{BookState, BookWrite, HiddenSection, Store};
+use super::{BookState, BookWrite, HiddenSection, ReadingMark, Store};
 use crate::stats::{Sitting, Title, store::Finish, store::Recorder};
 use crate::{
     document::Position, document::pdf::PdfView, library::language::DetectedLanguage, platform::Waker,
@@ -78,6 +78,8 @@ enum Command {
     HideNotes(bool),
     /// The Contents entries left out of progress, in order with positions.
     HiddenSections(Vec<HiddenSection>),
+    /// The temporary mid-page reading mark, in order with positions.
+    ReadingMark(Option<ReadingMark>),
     Flush(mpsc::Sender<Result<()>>),
     Stop,
 }
@@ -115,6 +117,9 @@ trait Backend: Send + 'static {
         Ok(())
     }
     fn hidden_sections(&mut self, _sections: &[HiddenSection]) -> Result<()> {
+        Ok(())
+    }
+    fn reading_mark(&mut self, _mark: Option<&ReadingMark>) -> Result<()> {
         Ok(())
     }
 }
@@ -252,6 +257,11 @@ impl Backend for StoreBackend {
     fn hidden_sections(&mut self, sections: &[HiddenSection]) -> Result<()> {
         let Some((mut state, generation, lock)) = self.take_state()? else { return Ok(()) };
         state.hidden_sections = sections.to_vec();
+        self.write(state, generation, lock)
+    }
+    fn reading_mark(&mut self, mark: Option<&ReadingMark>) -> Result<()> {
+        let Some((mut state, generation, lock)) = self.take_state()? else { return Ok(()) };
+        state.reading_mark = mark.cloned();
         self.write(state, generation, lock)
     }
     fn status(&mut self, status: Status) -> Result<()> {
@@ -487,6 +497,12 @@ impl Writer {
                                 log::warn!("saving the sections left out of progress: {e:#}");
                             }
                         }
+                        // Best effort: temporary mid-page reading mark.
+                        Command::ReadingMark(mark) => {
+                            if let Err(e) = backend.reading_mark(mark.as_ref()) {
+                                log::warn!("saving the reading mark: {e:#}");
+                            }
+                        }
                         Command::Stop => {
                             write_stats(&mut backend, &mut failed_stats, Vec::new());
                             if let Err(e) = retry(&mut backend, &mut failed, &mut failed_status) {
@@ -555,6 +571,10 @@ impl Writer {
     /// Queues the book's left-out Contents entries; nothing waits for them.
     pub fn save_hidden_sections(&self, sections: Vec<HiddenSection>) {
         let _ = self.tx.send(Command::HiddenSections(sections));
+    }
+    /// Queues the book's temporary mid-page reading mark; nothing waits for it.
+    pub fn save_reading_mark(&self, mark: Option<ReadingMark>) {
+        let _ = self.tx.send(Command::ReadingMark(mark));
     }
     pub fn drain(&self) -> impl Iterator<Item = Result<()>> + '_ {
         self.results.try_iter()

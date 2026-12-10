@@ -34,6 +34,9 @@ pub struct Settings {
     /// A tap in the top-right corner of a page toggles its bookmark.
     /// Settings → Reading.
     pub bookmark_corner: bool,
+    /// Long-pressing a side margin places the reading mark.
+    /// Settings → Reading → Tap zones.
+    pub reading_mark: bool,
     /// Flip page-turn taps, swipes and wipe animation for RTL books.
     /// Settings → Reading → Tap zones.
     pub rtl_page_turns: bool,
@@ -222,6 +225,7 @@ impl Default for Settings {
             page_flash: DEFAULT_PAGE_FLASH,
             tap_zones: TapZones::Standard,
             bookmark_corner: true,
+            reading_mark: true,
             rtl_page_turns: true,
             swap_page_buttons: false,
             orientation: Orientation::Portrait,
@@ -874,6 +878,7 @@ mod tests {
             (settings.page_flash, settings.tap_zones, settings.bookmark_corner, settings.rtl_page_turns),
             (0, TapZones::Standard, true, true)
         );
+        assert!(settings.reading_mark);
         assert_eq!((settings.home_recent_books, settings.home_reading_stats), (true, true));
         settings.page_flash = 6;
         settings.tap_zones = TapZones::Mirrored;

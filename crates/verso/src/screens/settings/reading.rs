@@ -279,6 +279,8 @@ impl Page for TapZonesPage {
             Section::new(vec![
                 Row::switch("corner", l10n.t("zones-corner"), s.bookmark_corner)
                     .keywords(l10n.keywords("zones-kw-corner")),
+                Row::switch("reading_mark", l10n.t("zones-reading-mark"), s.reading_mark)
+                    .keywords(l10n.keywords("zones-kw-reading-mark")),
                 Row::switch("rtl_page_turns", l10n.t("zones-rtl"), s.rtl_page_turns)
                     .note(l10n.t("zones-rtl-note"))
                     .keywords(l10n.keywords("zones-kw-rtl")),
@@ -293,6 +295,9 @@ impl Page for TapZonesPage {
             }
             ("corner", RowEvent::Switch(on)) => {
                 save(&self.store, cx, "settings-what-corner-tap", |s| s.bookmark_corner = on)
+            }
+            ("reading_mark", RowEvent::Switch(on)) => {
+                save(&self.store, cx, "settings-what-reading-mark", |s| s.reading_mark = on)
             }
             ("rtl_page_turns", RowEvent::Switch(on)) => {
                 save(&self.store, cx, "settings-what-rtl-turns", |s| s.rtl_page_turns = on)
@@ -441,6 +446,9 @@ mod tests {
         let corner = zones.control("corner");
         tap(&mut zones, &t, screen, corner);
         assert!(!store.settings().bookmark_corner);
+        let mark = zones.control("reading_mark");
+        tap(&mut zones, &t, screen, mark);
+        assert!(!store.settings().reading_mark);
     }
 
     /// Choosing saves the default at once; the colour row is there only on

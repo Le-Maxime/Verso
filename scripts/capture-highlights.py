@@ -73,7 +73,7 @@ def main():
     settings = json.loads((state / 'settings.json').read_text())
     settings['orientation'] = 'landscape'
     settings['typography'] = {'size_pt': 16.0}
-    (state / 'settings.json').write_text(json.dumps(settings))
+    sim.write_json(state / 'settings.json', sim.with_language(settings))
     sim.run(OUT / 'landscape.png', resume, state, books, quiet=False)
     notes(passage, resume)
     styles()
@@ -140,7 +140,7 @@ def notes(passage, resume):
     # floating passage bar fit the short screen.
     settings = json.loads((state / 'settings.json').read_text())
     settings['orientation'] = 'landscape'
-    (state / 'settings.json').write_text(json.dumps(settings))
+    sim.write_json(state / 'settings.json', sim.with_language(settings))
     run('landscape-note-editor', [*resume, '--tap', '500,110', '--tap', '445,913', '--text', 'Landscape note'], state)
     run('landscape-selection-bar', [*resume, '--hold-drag', '360,270,700,350'], state)
 
@@ -172,7 +172,7 @@ def styles():
         for top, bottom, x1, x2, style, color in MARKS:
             settings = sim.read_json(state / 'settings.json')
             settings['highlight'] = {'style': style, 'color': color}
-            sim.write_json(state / 'settings.json', settings)
+            sim.write_json(state / 'settings.json', sim.with_language(settings))
             steps = [*screen.open_book(), '--hold-drag', f'{x1},{top},{x2},{bottom}',
                      *screen.passage_highlight(top - 41, bottom + 33)]
             sim.run(shot, steps, state, books, device=device)
@@ -198,10 +198,10 @@ def styles():
             wide = OUT / f'styles-{device}-wide-state'
             shutil.rmtree(wide, ignore_errors=True)
             shutil.copytree(state, wide)
-            sim.write_json(wide / 'settings.json', {**settings, 'typography': {'line_spacing': 200}})
+            sim.write_json(wide / 'settings.json', sim.with_language({**settings, 'typography': {'line_spacing': 200}}))
             sim.run(OUT / f'styles-{device}-page-wide.png', screen.open_book(), wide, books, device=device)
         settings['dark_mode'] = True
-        sim.write_json(state / 'settings.json', settings)
+        sim.write_json(state / 'settings.json', sim.with_language(settings))
         sim.run(OUT / f'styles-{device}-page-dark.png', screen.open_book(), state, books, device=device)
         if color:
             sim.run(OUT / f'styles-{device}-details-dark.png', [*screen.open_book(), *screen.tap(600, 583)], state,

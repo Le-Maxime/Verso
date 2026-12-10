@@ -55,6 +55,15 @@ fn highlights_export_one_book_and_zip_in_saved_order() {
     let (second, first_q) = (md.find("Second in the text").unwrap(), md.find("First in the text").unwrap());
     assert!(second < first_q, "saved order is kept");
     assert!(md.contains("**Note:** a note"));
+    // The preview has the same records, in the same order, as JSON.
+    let (status, preview) = env.json("GET", &format!("/api/highlights/{id1}/preview"), b"");
+    assert_eq!(status, 200);
+    assert_eq!(preview["title"], "Война и мир");
+    let quotes: Vec<_> = preview["records"].as_array().unwrap().iter().map(|r| r["quotation"].clone()).collect();
+    assert_eq!(quotes, ["Second in the text", "First in the text"]);
+    assert_eq!(preview["records"][0]["note"], "a note");
+    assert_eq!(preview["records"][0]["color"], "yellow");
+    assert_eq!(env.req("GET", &format!("/api/highlights/{id2}/preview"), b"").0, 404, "no highlights");
     assert_eq!(env.req("GET", &format!("/api/highlights/{id2}"), b"").0, 404, "no highlights");
     assert_eq!(env.req("GET", &format!("/api/highlights/{id3}"), b"").0, 404, "deleted books aren't listed");
 

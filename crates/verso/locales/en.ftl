@@ -827,6 +827,7 @@ settings-kw-about = device, system, model, memory, ram, storage, cpu, firmware, 
 settings-what-auto-rotate = auto-rotate
 settings-what-auto-wifi = Automatic Wi-Fi
 settings-what-corner-tap = the corner tap
+settings-what-reading-mark = the reading mark
 settings-what-dark-mode = dark mode
 settings-what-deepl-key = DeepL API key
 settings-what-drawer-tiles = Top Drawer tiles
@@ -1109,10 +1110,12 @@ zones-swipe-tail = Swiping left or right also turns pages. Tap the middle for th
 zones-rtl-off = RTL off
 zones-label = Tap zones
 zones-corner = Tap the top-right corner to bookmark
+zones-reading-mark = Long-press a side margin to mark a line
 zones-rtl = Flip page turns for RTL books
 zones-rtl-note = In Arabic, Hebrew and other right-to-left books, taps, swipes, the page animation, the progress bar and the menu slider run right to left.
 zones-kw-label = touch, turn pages, left-handed
 zones-kw-corner = remove bookmark
+zones-kw-reading-mark = reading mark, dot, where I stopped
 zones-kw-rtl = rtl, arabic, hebrew, right-to-left, direction
 tap-zone-back = Back
 tap-zone-next = Next
@@ -1849,6 +1852,7 @@ web-books-search-empty = No books match “{ $query }”.
 web-cancel = Cancel
 web-choose-dest-first = Choose a destination folder first.
 web-choose-files = Choose files
+web-close = Close
 web-confirm-delete-all-title = Delete all of “{ $name }”?
 web-confirm-delete-book = This removes the book file and your reading progress from the { $device }.
 web-confirm-delete-dict = This removes the dictionary and its index cache from Verso's folder.
@@ -1942,6 +1946,16 @@ web-hl-books-count =
         [one] { $count } book with highlights
        *[other] { $count } books with highlights
     }
+web-hl-bookmarks-count =
+    { $count ->
+        [one] { $count } bookmark
+       *[other] { $count } bookmarks
+    }
+web-hl-color-blue = Blue
+web-hl-color-green = Green
+web-hl-color-orange = Orange
+web-hl-color-pink = Pink
+web-hl-color-yellow = Yellow
 web-hl-count =
     { $count ->
         [one] { $count } highlight
@@ -1950,7 +1964,23 @@ web-hl-count =
 web-hl-download-label = Download highlights for { $name }
 web-hl-download-title = Download Markdown highlights
 web-hl-empty = No highlights yet.
+web-hl-notes-count =
+    { $count ->
+        [one] { $count } note
+       *[other] { $count } notes
+    }
+web-hl-preview-bookmark = Bookmark
+web-hl-preview-error = Couldn't load this book's highlights.
+web-hl-preview-label = Preview highlights for { $name }
+web-hl-preview-loading = Loading highlights…
+web-hl-preview-note = Note
+web-hl-preview-title = Preview highlights
+web-hl-preview-untitled = Untitled
+web-hl-preview-untitled-chapter = Untitled chapter
 web-hl-search-empty = No highlighted books match “{ $query }”.
+web-hl-style-highlight = Highlight
+web-hl-style-strikethrough = Strikethrough
+web-hl-style-underline = Underline
 web-kept-existing = Kept the file already there: { $name }.
 web-login-busy = Wait a moment, then try again.
 web-login-new-code = Too many tries. The { $device } now shows a new code.

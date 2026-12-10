@@ -11,6 +11,23 @@ data folder, so captures never touch real state:
 Taps are worked out from the theme's millimetre sizes (`ui/theme.rs`), so a
 scene plays on every screen. When a layout changes, fix the position here
 once. Run `cargo build` first.
+
+Two environment variables, read at import (set them before running a
+capture script), keep runs apart and in one language:
+
+- SIM_OUT_ROOT: the output root out_dir writes under. A relative path
+  goes under screenshots/ (SIM_OUT_ROOT=before-1 writes to
+  screenshots/before-1/) unless it already starts with screenshots/,
+  which is taken from the repository root; an absolute path is used
+  as-is. Unset, the root is screenshots/. compare(a, b) (or
+  python3 scripts/sim.py a b) lists the PNGs that differ between two
+  roots, resolved the same way.
+- SIM_LANGUAGE: the interface language for every scene, e.g.
+  SIM_LANGUAGE=en-XA for the pseudo-language (developer mode is set
+  with it). run() writes it into each data folder's settings.json
+  before launching, so a script that rewrites that file between runs
+  still captures in the language; run(..., language=None) forces no
+  saved language for that scene.
 """
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -20,6 +37,7 @@ from pathlib import Path
 import shutil
 import struct
 import subprocess
+import sys
 import threading
 from urllib.parse import parse_qs, urlsplit
 
@@ -309,13 +327,100 @@ def menu_point(size, dpi, anchor, count, index):
 
 # Folders, state and running.
 
+# language=_UNSET on the helpers below means "the capture language"
+# (SIM_LANGUAGE); an explicit code overrides it, and None forces no
+# saved language.
+_UNSET = object()
+LANGUAGE = (os.environ.get('SIM_LANGUAGE') or '').strip() or None
+
+
+def _capture_root(value):
+    """An output root: a relative path under screenshots/ (unless it
+    already starts with screenshots/, taken from the repository root),
+    or an absolute path; no value is screenshots/ itself."""
+    if value is None or not str(value).strip():
+        return ROOT / 'screenshots'
+    root = Path(str(value).strip()).expanduser()
+    if root.is_absolute():
+        return root
+    if root.parts[:1] == ('screenshots',):
+        return ROOT / root
+    return ROOT / 'screenshots' / root
+
+
+OUT_ROOT = _capture_root(os.environ.get('SIM_OUT_ROOT'))
+
+
+def with_language(settings=None, language=_UNSET):
+    """A copy of the settings dict with the capture language applied:
+    'language' in settings.json, plus developer mode for the
+    pseudo-language 'en-XA', which needs it (the app matches that code
+    exactly, so any casing of it is canonicalised to 'en-XA'). With no
+    capture language and no explicit argument, a language the settings
+    themselves carry is kept; an explicit language=None drops it."""
+    result = dict(settings or {})
+    code = LANGUAGE if language is _UNSET else language
+    if code is None and language is _UNSET:
+        code = result.get('language')
+    code = str(code).strip() if code else None
+    if code and code.lower() == 'en-xa':
+        code = 'en-XA'
+    if code:
+        result['language'] = code
+        if code == 'en-XA':
+            result['developer'] = True
+    elif language is not _UNSET:
+        result.pop('language', None)
+    return result
+
+
+def apply_language(data, language=_UNSET):
+    """Write the capture language into data/settings.json (a fresh file
+    if none is there) and return data. Leaves the file alone when no
+    language applies, so a scene keeps the settings it was given."""
+    if language is _UNSET and LANGUAGE is None:
+        return data
+    path = Path(data) / 'settings.json'
+    settings = read_json(path) if path.is_file() else {}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    write_json(path, with_language(settings, language))
+    return data
+
+
 def out_dir(name, clean=False):
-    """screenshots/<name>/ (gitignored), emptied first if `clean`."""
-    out = ROOT / 'screenshots' / name
+    """The output root's <name>/ (gitignored by default), emptied first
+    if 'clean'."""
+    out = OUT_ROOT / name
     if clean:
         shutil.rmtree(out, ignore_errors=True)
     out.mkdir(parents=True, exist_ok=True)
     return out
+
+
+def compare(left, right):
+    """The capture PNGs that differ between output roots left and right
+    (resolved like SIM_OUT_ROOT), as sorted paths relative to the roots.
+    A PNG missing on one side counts as differing; the list is empty
+    when the roots hold identical captures. PNGs inside a capture's
+    state (state, state-*, *-state, cache) are skipped: generated covers
+    and caches there are keyed by the root's absolute path, so they
+    differ between any two roots even when every capture is identical."""
+    def pngs(root):
+        root = _capture_root(root)
+        if not root.is_dir():
+            return {}
+        found = {}
+        for p in root.rglob('*.[pP][nN][gG]'):
+            parts = p.relative_to(root).parts
+            if any(part in ('state', 'cache') or part.startswith('state-') or part.endswith('-state')
+                   for part in parts[:-1]):
+                continue
+            found[p.relative_to(root).as_posix()] = p
+        return found
+
+    a, b = pngs(left), pngs(right)
+    return [name for name in sorted(set(a) | set(b))
+            if name not in a or name not in b or a[name].read_bytes() != b[name].read_bytes()]
 
 
 def books(folder, *fixtures):
@@ -396,23 +501,32 @@ def _padding(chars):
 def state(path, library=None, settings=None, files=None):
     """A fresh data folder. `library` (a folder or a list) goes into
     settings.json's library_folders; `files` maps file names to JSON.
-    First-time setup counts as done unless `settings` says otherwise."""
+    First-time setup counts as done unless `settings` says otherwise.
+    The capture language (SIM_LANGUAGE) is applied on top of it;
+    `run()` applies it again at launch."""
     shutil.rmtree(path, ignore_errors=True)
     path.mkdir(parents=True)
     folders = [str(f) for f in (library if isinstance(library, (list, tuple)) else [library]) if f]
     write_json(path / 'settings.json', {'setup_done': True,
                                         **({'library_folders': folders} if library is not None else {}),
-                                        **(settings or {})})
+                                        **with_language(settings)})
     for name, value in (files or {}).items():
         write_json(path / name, value)
     return path
 
 
 def run(png, steps=(), data=None, library=None, *, size=None, device=None, screen=None, env=None,
-        timeout=120, quiet=True, codes=(0,)):
+        timeout=120, quiet=True, codes=(0,), language=_UNSET):
     """One headless simulator run: `steps` then a screenshot to `png`.
     `size` is ((w, h), dpi); `device` a DEVICES preset; `library` sets
-    VERSO_BOOKS (a folder or a list). Returns `data`."""
+    VERSO_BOOKS (a folder or a list). `language` defaults to the capture
+    language (SIM_LANGUAGE) and is written into `data`'s settings.json
+    before launching, `language=None` forcing no saved language; it
+    needs a data folder. Returns `data`."""
+    if language is not _UNSET or LANGUAGE is not None:
+        if not data:
+            raise ValueError('sim.run: a language needs a data folder to write it into (pass data=...)')
+        apply_language(data, language)
     full = {k: v for k, v in os.environ.items() if not k.startswith('VERSO_')}
     full.update(VERSO_SIM_BATTERY='82', RUST_LOG='error')
     if data:
@@ -630,3 +744,17 @@ def serve_dictionaries(folder, catalog, stall=None, part=0.4):
     server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return f'http://127.0.0.1:{server.server_port}/catalog.json'
+
+
+if __name__ == '__main__':
+    if len(sys.argv) != 3:
+        print('usage: python3 scripts/sim.py <root-a> <root-b>  # list PNGs that differ', file=sys.stderr)
+        sys.exit(2)
+    for value in sys.argv[1:]:
+        if not _capture_root(value).is_dir():
+            print(f'sim.py: no such capture root: {value} (resolved {_capture_root(value)})', file=sys.stderr)
+            sys.exit(2)
+    differing = compare(sys.argv[1], sys.argv[2])
+    for name in differing:
+        print(name)
+    sys.exit(1 if differing else 0)

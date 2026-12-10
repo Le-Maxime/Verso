@@ -157,6 +157,10 @@ impl Api {
                 let id = highlight_id_segment(p).unwrap();
                 self.books().map_or_else(not_found, |b| b.highlights(id))
             }
+            (Method::Get, p) if highlight_preview_segment(p).is_some() => {
+                let id = highlight_preview_segment(p).unwrap();
+                self.books().map_or_else(not_found, |b| b.highlights_preview(id))
+            }
             (Method::Get, "/api/dictionaries") => self.dictionaries().map_or_else(not_found, |d| d.list()),
             (Method::Get, "/api/dictionaries/check") => {
                 self.dictionaries().map_or_else(not_found, |d| d.check_upload(request))
@@ -276,6 +280,11 @@ fn book_id_segment(path: &str) -> Option<&str> {
 
 fn highlight_id_segment(path: &str) -> Option<&str> {
     let rest = path.strip_prefix("/api/highlights/")?;
+    (!rest.is_empty() && !rest.contains('/')).then_some(rest)
+}
+
+fn highlight_preview_segment(path: &str) -> Option<&str> {
+    let rest = path.strip_prefix("/api/highlights/")?.strip_suffix("/preview")?;
     (!rest.is_empty() && !rest.contains('/')).then_some(rest)
 }
 

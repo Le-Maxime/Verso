@@ -42,9 +42,10 @@ pub struct Profile {
     pub page_buttons: Option<PageButtons>,
     /// Where a finger coming down is ignored.
     pub cold_spots: &'static [ColdSpot],
-    /// The framebuffer's native rotation held the normal way, set at launch
-    /// where Amazon's UI turns it with the Kindle. `None`: it is taken as
-    /// found (upright is 0 on some models, 3 on others).
+    /// The framebuffer's native rotation held the normal way (0 on some
+    /// models, 3 on others), set at launch: Amazon's UI turns it with the
+    /// Kindle and can leave it turned. `None` (no report has shown it yet):
+    /// it is taken as found.
     pub upright: Option<u32>,
     pub epdc: Epdc,
 }
@@ -53,6 +54,11 @@ const STEPS: LightRange = LightRange { brightness: 24, warmth: 24 };
 
 const fn profile(ids: &'static [u16], model: &'static str, light: Light, epdc: Epdc) -> Profile {
     Profile { ids, model, tested: false, light, range: STEPS, page_buttons: None, cold_spots: &[], upright: None, epdc }
+}
+
+/// `profile` with the framebuffer rotation upright on that model, as reports show.
+const fn upright(profile: Profile, rotate: u32) -> Profile {
+    Profile { upright: Some(rotate), ..profile }
 }
 
 const fn with_buttons(profile: Profile, buttons: PageButtons) -> Profile {
@@ -76,6 +82,7 @@ pub const PROFILES: &[Profile] = &[
     // MediaTek, 2021 on.
     Profile {
         tested: true,
+        upright: Some(0),
         ..profile(
             &[0xC89, 0xC86, 0xC7F, 0xC7E, 0xE2A, 0xE25, 0xE23, 0xE28, 0xE45, 0xE5A],
             "Kindle Paperwhite 6 (2024)",
@@ -83,14 +90,18 @@ pub const PROFILES: &[Profile] = &[
             Mtk,
         )
     },
-    profile(
-        &[0x690, 0x700, 0x6FF, 0x7AD, 0x829, 0x82A, 0x971, 0x972, 0x9B3],
-        "Kindle Paperwhite 5 (2021)",
-        WhiteWarm,
-        Mtk,
+    upright(
+        profile(
+            &[0x690, 0x700, 0x6FF, 0x7AD, 0x829, 0x82A, 0x971, 0x972, 0x9B3],
+            "Kindle Paperwhite 5 (2021)",
+            WhiteWarm,
+            Mtk,
+        ),
+        3,
     ),
     Profile {
         tested: true,
+        upright: Some(0),
         ..profile(
             &[0xE29, 0xE24, 0xE2B, 0xE26, 0xE22, 0xC9F, 0xE27, 0xE5B, 0xE46, 0x10A6, 0x10A5, 0x11D7],
             "Kindle Colorsoft (2024)",
@@ -99,25 +110,29 @@ pub const PROFILES: &[Profile] = &[
         )
     },
     profile(&[0x84D, 0x8BB, 0x86A, 0x958, 0x957, 0x7F1, 0x84C], "Kindle Basic 4 (2022)", White, Mtk),
-    profile(&[0xE85, 0xE86, 0xE84, 0xE83, 0x2909, 0xE82, 0xE75], "Kindle Basic 5 (2024)", White, Mtk),
+    upright(profile(&[0xE85, 0xE86, 0xE84, 0xE83, 0x2909, 0xE82, 0xE75], "Kindle Basic 5 (2024)", White, Mtk), 3),
     profile(&[0x8F2, 0x974, 0x8C3, 0x847, 0x975, 0x874, 0x875, 0x8E0], "Kindle Scribe (2022)", WhiteWarm, Mtk),
     Profile {
         tested: true,
+        upright: Some(3),
         ..profile(&[0xFA0, 0xFA1, 0xFE5, 0xF9D, 0xFE4, 0xFE3, 0x102E, 0x102D], "Kindle Scribe 2 (2024)", WhiteWarm, Mtk)
     },
     profile(&[0x12F0, 0x12EE, 0x12F4, 0x11E8, 0x11EA, 0x10A4], "Kindle Scribe 3 (2025)", WhiteWarm, Mtk),
     profile(&[0x13BF, 0x12EF, 0x12F1, 0x11E9, 0x11EB, 0x10D7], "Kindle Scribe Colorsoft (2025)", WhiteWarm, Mtk),
     // i.MX, up to 2019.
-    profile(
-        &[
-            0x2F7, 0x361, 0x362, 0x363, 0x364, 0x365, 0x366, 0x367, 0x372, 0x373, 0x374, 0x375, 0x376, 0x402, 0x403,
-            0x4D8, 0x4D9, 0x4DA, 0x4DB, 0x4DC, 0x4DD,
-        ],
-        "Kindle Paperwhite 4 (2018)",
-        White,
-        Imx,
+    upright(
+        profile(
+            &[
+                0x2F7, 0x361, 0x362, 0x363, 0x364, 0x365, 0x366, 0x367, 0x372, 0x373, 0x374, 0x375, 0x376, 0x402,
+                0x403, 0x4D8, 0x4D9, 0x4DA, 0x4DB, 0x4DC, 0x4DD,
+            ],
+            "Kindle Paperwhite 4 (2018)",
+            White,
+            Imx,
+        ),
+        3,
     ),
-    profile(&[0x414, 0x3CF, 0x3D0, 0x3D1, 0x3D2, 0x3AB], "Kindle Basic 3 (2019)", White, Imx),
+    upright(profile(&[0x414, 0x3CF, 0x3D0, 0x3D1, 0x3D2, 0x3AB], "Kindle Basic 3 (2019)", White, Imx), 3),
     Profile {
         upright: Some(0),
         ..with_buttons(
@@ -138,16 +153,20 @@ pub const PROFILES: &[Profile] = &[
         profile(&[0x20C, 0x20D, 0x219, 0x21A, 0x21B, 0x21C], "Kindle Oasis (2016)", White, Imx),
         PageButtons::Oasis,
     ),
-    profile(
-        &[0x201, 0x202, 0x204, 0x205, 0x206, 0x207, 0x26B, 0x26C, 0x26D, 0x26E, 0x26F, 0x270, 0x293, 0x294],
-        "Kindle Paperwhite 3 (2015)",
-        White,
-        Imx,
+    upright(
+        profile(
+            &[0x201, 0x202, 0x204, 0x205, 0x206, 0x207, 0x26B, 0x26C, 0x26D, 0x26E, 0x26F, 0x270, 0x293, 0x294],
+            "Kindle Paperwhite 3 (2015)",
+            White,
+            Imx,
+        ),
+        3,
     ),
     profile(&[0x1BC, 0x269, 0x26A], "Kindle Basic 2 (2016)", Light::None, Imx),
     Profile {
         tested: true,
         cold_spots: VOYAGE_SENSORS,
+        upright: Some(3),
         ..with_buttons(
             profile(&[0x13, 0x54, 0x2A, 0x4F, 0x52, 0x53], "Kindle Voyage (2014)", White, Imx),
             PageButtons::Named,
@@ -266,7 +285,21 @@ mod tests {
         assert_eq!(cold, ["Kindle Voyage (2014)"]);
         // Only a model whose upright value reports have shown is turned back.
         let upright: Vec<_> = PROFILES.iter().filter_map(|p| p.upright.map(|u| (p.model, u))).collect();
-        assert_eq!(upright, [("Kindle Oasis 3 (2019)", 0)]);
+        assert_eq!(
+            upright,
+            [
+                ("Kindle Paperwhite 6 (2024)", 0),
+                ("Kindle Paperwhite 5 (2021)", 3),
+                ("Kindle Colorsoft (2024)", 0),
+                ("Kindle Basic 5 (2024)", 3),
+                ("Kindle Scribe 2 (2024)", 3),
+                ("Kindle Paperwhite 4 (2018)", 3),
+                ("Kindle Basic 3 (2019)", 3),
+                ("Kindle Oasis 3 (2019)", 0),
+                ("Kindle Paperwhite 3 (2015)", 3),
+                ("Kindle Voyage (2014)", 3),
+            ]
+        );
         let mut ids: Vec<u16> = PROFILES.iter().flat_map(|p| p.ids.iter().copied()).collect();
         let n = ids.len();
         ids.sort_unstable();

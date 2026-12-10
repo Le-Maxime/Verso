@@ -169,8 +169,8 @@ z-order (bottom to top): active `Screen` → `TopDrawer` → queued startup
   (software flip), panels without them `Light`. Under driver night Verso owns
   the grayscale flag (`GrayscaleFlag`): night while dark, day while light, even
   if Amazon's dark mode was on. It puts the value found back at exit; while the two differ, `/tmp/verso-fb-grayscale` holds it so
-  `verso.sh` restores it after a crash. An Oasis turned upright at launch notes
-  its found rotation in `/tmp/verso-fb-rotate` the same way. Dark frames never get eclipse waveforms
+  `verso.sh` restores it after a crash. A Kindle found turned at launch (set to
+  its profile's `upright`) notes its found rotation in `/tmp/verso-fb-rotate` the same way. Dark frames never get eclipse waveforms
   until night mode is engaged: if the switch fails, they use `Light` (one
   `warn` line), with no retry until Verso wants a different flag value.
 
@@ -368,7 +368,7 @@ embeds every `dist/release-notes/*.txt`, so What’s new works offline.
    `Reader::after_present()` after `platform.present` returns; speculative or
    prefetched pages never enter the FIFO.
 2. **Single FIFO:** `Presented`, `Status` (finished/unfinished/rereading/resumed),
-   `Language`, `Seen` (KOReader), `Seed`, `HideNotes` and `HiddenSections` all serialize through `verso-position`
+   `Language`, `Seen` (KOReader), `Seed`, `HideNotes`, `HiddenSections` and `ReadingMark` all serialize through `verso-position`
    so background metadata never clobbers a newer reading position. `Stats`
    uses the same FIFO but is best effort: sent with `Flush`, or on a turn or
    pause 10 minutes after the last, and a failure never blocks close. Consecutive

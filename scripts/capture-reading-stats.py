@@ -80,7 +80,7 @@ def seed_history(state, book_id):
     sim.write_json(state / 'stats' / 'summary.json', {'version': 1, 'date': today.isoformat(), 'today_secs': today_secs,
                                                      'week_start': monday.isoformat(), 'week_secs': week_secs})
     settings = sim.read_json(state / 'settings.json')
-    sim.write_json(state / 'settings.json', {**settings, 'daily_reading_goal_mins': 30})
+    sim.write_json(state / 'settings.json', sim.with_language({**settings, 'daily_reading_goal_mins': 30}))
 
 
 def span_center(s, index):

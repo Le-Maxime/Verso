@@ -13,6 +13,7 @@ mod languages;
 mod menus;
 mod offers;
 mod pdf_view;
+mod reading_mark;
 mod redrawing;
 mod searching;
 mod selecting;
