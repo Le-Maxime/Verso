@@ -32,6 +32,7 @@ pub struct StyledSheet {
 impl StyledSheet {
     /// `sheet` is the largest the sheet may be. An empty text shows `empty`
     /// instead; `what` names the text in a layout error, e.g. "note".
+    #[allow(clippy::too_many_arguments)]
     pub fn new(sheet: Sheet, screen: Rect, html: &str, empty: &str, what: &'static str, t: &Theme, l10n: L10n) -> Self {
         let mut blocks: Vec<_> = styled_blocks(&crate::dictionary::html_blocks(html), t, l10n).collect();
         if blocks.iter().all(|b| !matches!(b, StyledBlock::Paragraph(p) if !p.text.trim().is_empty())) {

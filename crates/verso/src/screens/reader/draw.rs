@@ -13,6 +13,7 @@ pub(super) fn same_pixels(shown: &Page, next: &Page) -> bool {
         && *shown.pixels == *next.pixels
 }
 /// What the bars show for `page` (or the target page before one is shown).
+#[allow(clippy::too_many_arguments)]
 pub(super) fn bar_data<'a>(
     toc: &'a [TocEntry],
     metadata: &'a Metadata,
