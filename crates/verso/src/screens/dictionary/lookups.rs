@@ -315,7 +315,11 @@ impl Lookup {
     pub(super) fn choose_edition(&mut self) {
         let languages = self.tabs.languages();
         let mut editions: Vec<Edition> = Vec::new();
-        for edition in languages.book.into_iter().chain([languages.wikipedia, Edition::ENGLISH]).chain(Edition::all()) {
+        let label = |e: Edition| crate::screens::format::language_label(e.code(), self.l10n).into_owned();
+        // The rest by name in the interface language.
+        let mut all = Edition::all();
+        all.sort_by_cached_key(|&e| label(e).to_lowercase());
+        for edition in languages.book.into_iter().chain([languages.wikipedia, Edition::ENGLISH]).chain(all) {
             if !editions.contains(&edition) {
                 editions.push(edition);
             }
@@ -323,7 +327,7 @@ impl Lookup {
         let chosen = self.l10n.t("lookup-choice-chosen");
         let this_book = self.l10n.t("lookup-choice-this-book");
         let rows = editions.iter().map(|&edition| {
-            Row::new(edition.name()).value(if edition == languages.wikipedia {
+            Row::new(label(edition)).value(if edition == languages.wikipedia {
                 chosen.as_ref()
             } else if languages.book == Some(edition) {
                 this_book.as_ref()
@@ -341,7 +345,7 @@ impl Lookup {
         let chosen = self.l10n.t("lookup-choice-chosen");
         let this_book = self.l10n.t("lookup-choice-this-book");
         let rows = sources.iter().map(|&source| {
-            let label = source.map_or(auto.as_ref(), language_name);
+            let label = source.map_or(auto.clone(), |code| crate::screens::format::language_label(code, self.l10n));
             Row::new(label).value(if source == languages.source {
                 chosen.as_ref()
             } else if source.is_some() && source == languages.written {
@@ -523,7 +527,7 @@ pub(super) fn target_rows(languages: &Languages, l10n: L10n) -> Vec<Row> {
     let chosen = l10n.t("lookup-choice-chosen");
     let this_book = l10n.t("lookup-choice-this-book");
     let row = |code: &'static str| {
-        Row::new(language_name(code)).value(if languages.target == Some(code) {
+        Row::new(crate::screens::format::language_label(code, l10n)).value(if languages.target == Some(code) {
             chosen.as_ref()
         } else if languages.written == Some(code) {
             this_book.as_ref()

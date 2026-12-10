@@ -83,12 +83,15 @@ impl Dictionaries {
     pub(super) fn language_choices(&self) -> Vec<(String, String)> {
         // English and Russian first, the languages Verso has its own word forms for.
         let first = ["en", "ru"];
-        let mut choices: Vec<_> = first
-            .iter()
-            .map(|code| (*code, language_name(code)))
-            .chain(all_languages().filter(|(code, _)| !first.contains(code)))
-            .map(|(code, name)| (code.to_owned(), name.to_owned()))
+        let label = |code: &str| crate::screens::format::language_label(code, self.l10n).into_owned();
+        let mut rest: Vec<_> = all_languages()
+            .filter(|(code, _)| !first.contains(code))
+            .map(|(code, _)| (code.to_owned(), label(code)))
             .collect();
+        // By name in the interface language.
+        rest.sort_by_cached_key(|(_, name)| name.to_lowercase());
+        let mut choices: Vec<_> = first.iter().map(|code| ((*code).to_owned(), label(code))).collect();
+        choices.extend(rest);
         if let Some(set) = self.current_set() {
             for code in &set.languages {
                 if !choices.iter().any(|(c, _)| c == code) {
@@ -113,7 +116,7 @@ impl Dictionaries {
                     return;
                 }
                 let text = word_forms_details(forms, cx.l10n);
-                let name = language_name(&forms.language);
+                let name = crate::screens::format::language_name(&forms.language, cx.l10n).into_owned();
                 let title = cx.l10n.fmt("dicts-wordforms-details-title", &[("language", name.into())]);
                 self.details = Some(Details::from_text(cx.theme, self.screen, &title, text));
             }

@@ -210,6 +210,13 @@ impl L10n {
         Cow::Owned(id.to_owned())
     }
 
+    /// A message with no arguments, or None when neither this language nor
+    /// English has it. For ids built from data, where a miss is expected and
+    /// the caller has its own fallback.
+    pub fn get(self, id: &str) -> Option<Cow<'static, str>> {
+        format_bundle(&self.0.bundle, id, None).or_else(|| format_bundle(&Self::english().0.bundle, id, None))
+    }
+
     /// Formats a message with Fluent arguments, falling back to English when
     /// needed.
     pub fn fmt<'a>(self, id: &str, pairs: &[(&'a str, FluentValue<'a>)]) -> String {

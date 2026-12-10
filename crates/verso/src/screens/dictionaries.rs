@@ -12,7 +12,7 @@ use layout::{wants_russian_forms, word_forms_details};
 use crate::{
     dictionary::{
         Dictionary, Source, WordFormsSource, WordFormsStatus,
-        languages::{all_languages, language_name},
+        languages::all_languages,
         sets::{DEFAULT, Edit, Preferences, Set},
         worker::Worker,
     },

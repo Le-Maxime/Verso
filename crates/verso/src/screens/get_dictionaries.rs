@@ -29,6 +29,7 @@ use crate::i18n::L10n;
 use crate::library::search::fold;
 use crate::platform::{TextInput, Waker};
 use crate::screens::format::{file_size, install_error_plain};
+use crate::screens::format::{language_label, language_name as localized_name};
 use crate::screens::update::{release_date, sheet};
 use crate::screens::{Action, EventCx, SEARCH_DEBOUNCE, Screen};
 use crate::store::Store;
@@ -100,19 +101,23 @@ pub fn is_large(pack: &Pack) -> bool {
 pub fn languages(pack: &Pack, l10n: L10n) -> String {
     let (from, to) = (&pack.languages.from, &pack.languages.to);
     match (from == to, pack.kind == "thesaurus") {
-        (true, true) => l10n.fmt("get-dicts-thesaurus", &[("language", language_name(from).into())]),
-        (true, false) => language_name(from).to_owned(),
-        _ => format!("{} → {}", language_name(from), language_name(to)),
+        (true, true) => {
+            l10n.fmt("get-dicts-thesaurus", &[("language", localized_name(from, l10n).into_owned().into())])
+        }
+        (true, false) => language_label(from, l10n).into_owned(),
+        _ => format!("{} → {}", language_label(from, l10n), localized_name(to, l10n)),
     }
 }
 
 /// The words a pack is found by, folded: its name, the English and native
-/// names of its languages, their codes and the pair code (`de-en`).
-fn search_words(pack: &Pack) -> Vec<String> {
+/// names of its languages and their names in the interface language, their
+/// codes and the pair code (`de-en`).
+fn search_words(pack: &Pack, l10n: L10n) -> Vec<String> {
     let l = &pack.languages;
     let mut text = vec![pack.name.clone()];
     for code in [&l.from, &l.to] {
         text.push(language_name(code).to_owned());
+        text.push(localized_name(code, l10n).into_owned());
         text.extend(native_name(code).map(str::to_owned));
         text.push(code.clone());
     }
@@ -126,8 +131,8 @@ fn search_words(pack: &Pack) -> Vec<String> {
 }
 
 /// Every word typed starts one of the pack's words.
-pub fn matches(pack: &Pack, query: &str) -> bool {
-    let words = search_words(pack);
+pub fn matches(pack: &Pack, query: &str, l10n: L10n) -> bool {
+    let words = search_words(pack, l10n);
     fold(query)
         .split_whitespace()
         .map(|q| q.trim_matches(|c: char| !c.is_alphanumeric()))
@@ -147,16 +152,21 @@ pub enum Item {
 /// `book_languages` (most books first) under their heading, then the
 /// others A–Z by language. Without packs for the books' languages there
 /// are no headings.
-pub fn arrange(packs: &[Pack], book_languages: &[String], query: &str) -> Vec<Item> {
+pub fn arrange(packs: &[Pack], book_languages: &[String], query: &str, l10n: L10n) -> Vec<Item> {
     let rank = |p: &Pack| book_languages.iter().position(|l| *l == p.languages.from);
     // Within a language: its own dictionaries, then thesauri, then
     // translations, each by name.
     let key = |p: &Pack| {
         let l = &p.languages;
-        (language_name(&l.from).to_owned(), l.from != l.to, language_name(&l.to).to_owned(), p.name.clone())
+        (
+            localized_name(&l.from, l10n).to_lowercase(),
+            l.from != l.to,
+            localized_name(&l.to, l10n).to_lowercase(),
+            p.name.clone(),
+        )
     };
     let (mut ours, mut others): (Vec<usize>, Vec<usize>) =
-        (0..packs.len()).filter(|&i| matches(&packs[i], query)).partition(|&i| rank(&packs[i]).is_some());
+        (0..packs.len()).filter(|&i| matches(&packs[i], query, l10n)).partition(|&i| rank(&packs[i]).is_some());
     ours.sort_by_key(|&i| (rank(&packs[i]), key(&packs[i])));
     others.sort_by_key(|&i| key(&packs[i]));
     if ours.is_empty() {
@@ -289,7 +299,7 @@ impl GetDictionaries {
     fn reload(&mut self, t: &Theme) {
         self.status = self.downloads.status();
         self.packs = packs(&self.status);
-        self.items = arrange(&self.packs, &self.book_languages, &self.query);
+        self.items = arrange(&self.packs, &self.book_languages, &self.query, self.l10n);
         if let Some(open) = &self.sheet {
             let id = open.pack.id.clone();
             self.sheet = self.packs.iter().find(|p| p.id == id).map(|pack| self.pack_sheet(pack.clone(), t, self.l10n));
@@ -380,7 +390,7 @@ impl GetDictionaries {
         self.debounce_at = None;
         if self.field.value() != self.query {
             self.query = self.field.value().to_owned();
-            self.items = arrange(&self.packs, &self.book_languages, &self.query);
+            self.items = arrange(&self.packs, &self.book_languages, &self.query, self.l10n);
             self.list.page = 0;
             self.pager.page = 0;
             self.place(t);
@@ -426,7 +436,7 @@ impl GetDictionaries {
             Ok(languages) => {
                 self.counting = None;
                 self.book_languages = languages;
-                self.items = arrange(&self.packs, &self.book_languages, &self.query);
+                self.items = arrange(&self.packs, &self.book_languages, &self.query, self.l10n);
                 self.place(t);
                 true
             }

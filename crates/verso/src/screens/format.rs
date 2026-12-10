@@ -305,6 +305,27 @@ pub fn since_unix(timestamp: u64, now: Option<LocalDateTime>, l10n: L10n) -> Opt
     })
 }
 
+/// A normalized language's name in the interface language, worded to sit
+/// inside a sentence (Russian `немецкий`). A language without a message
+/// keeps its English name from the table, or its code when unknown. Logs
+/// and saved data use the table's English name, never this.
+pub fn language_name(code: &str, l10n: L10n) -> Cow<'_, str> {
+    l10n.get(&format!("language-name-{code}"))
+        .unwrap_or_else(|| Cow::Borrowed(crate::dictionary::languages::language_name(code)))
+}
+
+/// A language's name standing alone, as a row or button label: with a
+/// capital, as Russian names are lowercase inside a sentence.
+/// An unknown code stays as it is.
+pub fn language_label(code: &str, l10n: L10n) -> Cow<'_, str> {
+    let Some(name) = l10n.get(&format!("language-name-{code}")) else { return language_name(code, l10n) };
+    let mut chars = name.chars();
+    match chars.next() {
+        Some(first) if first.is_lowercase() => Cow::Owned(first.to_uppercase().chain(chars).collect()),
+        _ => name,
+    }
+}
+
 /// Human-readable description of a book's language and detected fallback.
 pub fn language_describe(tag: &str, detected: Option<&DetectedLanguage>, l10n: L10n) -> String {
     let tag = tag.trim();
@@ -312,12 +333,12 @@ pub fn language_describe(tag: &str, detected: Option<&DetectedLanguage>, l10n: L
     let tag_name = if crate::dictionary::languages::language_name(&tagged) == tagged {
         tag.to_owned()
     } else {
-        crate::dictionary::languages::language_name(&tagged).to_owned()
+        language_name(&tagged, l10n).into_owned()
     };
     match detected.and_then(DetectedLanguage::trusted) {
         Some(code) if code == tagged => tag_name,
         Some(code) => {
-            let name = crate::dictionary::languages::language_name(code);
+            let name = language_name(code, l10n);
             if tag.is_empty() {
                 l10n.fmt("library-language-detected", &[("language", name.into())])
             } else {

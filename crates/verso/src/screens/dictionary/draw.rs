@@ -181,7 +181,8 @@ impl Lookup {
             let fits = cx.text.width(&full, style) <= self.hit_count.w as f32;
             cx.line(if fits { &full } else { &count }, style, self.hit_count, HAlign::Left);
         }
-        self.edition.draw(cx, self.tabs.languages().wikipedia.name(), "");
+        let edition = crate::screens::format::language_label(self.tabs.languages().wikipedia.code(), cx.l10n);
+        self.edition.draw(cx, &edition, "");
     }
     fn draw_translate_row(&self, cx: &mut DrawCx) {
         let (t, row) = (cx.theme, self.translate_row);
@@ -199,7 +200,7 @@ impl Lookup {
         }
         self.source.draw(cx, &source, "");
         cx.line("→", t.body, Rect::new(from.right(), row.y, into.x - from.right(), row.h), HAlign::Center);
-        self.target.draw(cx, language_name(target), "");
+        self.target.draw(cx, &crate::screens::format::language_label(target, cx.l10n), "");
         self.service.draw(cx, languages.provider.short_name(), "");
     }
     /// Lays out the first page. A definition that fits one page uses the

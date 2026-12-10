@@ -104,8 +104,13 @@ impl Dictionaries {
                 .word_forms
                 .iter()
                 .map(|forms| {
-                    let name =
-                        l10n.fmt("dicts-wordforms-row-title", &[("language", language_name(&forms.language).into())]);
+                    let name = l10n.fmt(
+                        "dicts-wordforms-row-title",
+                        &[(
+                            "language",
+                            crate::screens::format::language_name(&forms.language, l10n).into_owned().into(),
+                        )],
+                    );
                     if let Some(module) = self.offered(forms) {
                         let size = format::file_size(module.download, l10n);
                         let sub = l10n.fmt("dicts-wordforms-offer-sub", &[("size", size.into())]);
@@ -243,7 +248,11 @@ impl Dictionaries {
         for forms in &self.word_forms {
             match forms.source {
                 WordFormsSource::BuiltIn | WordFormsSource::Pack(_) | WordFormsSource::Hunspell { .. } => {
-                    active.push(language_name(&forms.language));
+                    active.push(if active.is_empty() {
+                        crate::screens::format::language_label(&forms.language, self.l10n)
+                    } else {
+                        crate::screens::format::language_name(&forms.language, self.l10n)
+                    });
                 }
                 WordFormsSource::Unsupported { .. } | WordFormsSource::Error(_) => problems += 1,
                 WordFormsSource::NotInstalled => {}
@@ -270,7 +279,8 @@ impl Dictionaries {
 /// The details text for a word-form language: its source or error, its
 /// Hunspell files and the Hunspell dictionaries it doesn't use.
 pub(super) fn word_forms_details(forms: &WordFormsStatus, l10n: L10n) -> String {
-    let name = language_name(&forms.language);
+    let name = crate::screens::format::language_name(&forms.language, l10n);
+    let name = name.as_ref();
     let mut text = match &forms.source {
         WordFormsSource::NotInstalled => {
             return l10n.fmt("dicts-wordforms-not-installed-detail", &[("language", name.into())]);

@@ -165,7 +165,10 @@ impl Wikipedia {
         }
         match &self.lookup {
             Slot::Unasked => line(l10n.t("lookup-wiki-unasked").into_owned()),
-            Slot::Waiting(_) => line(l10n.fmt("lookup-wiki-searching", &[("language", edition.name().into())])),
+            Slot::Waiting(_) => line(l10n.fmt(
+                "lookup-wiki-searching",
+                &[("language", crate::screens::format::language_name(edition.code(), l10n).into_owned().into())],
+            )),
             Slot::Done(_) => match &self.open {
                 Some(open) => match self.articles.iter().find(|(i, _)| *i == open.index) {
                     Some((_, article)) => article_blocks(article, t, l10n),
@@ -232,6 +235,9 @@ fn article_blocks(article: &Article, t: &Theme, l10n: L10n) -> Vec<StyledBlock> 
     blocks.push(StyledBlock::Rule { space, thickness: t.hairline, gray: LINE });
     blocks.push(kept(article.readable_url(), t.small.gray(INK2)));
     let wiki = l10n.t("lookup-tab-wikipedia");
-    blocks.push(quiet(format!("{wiki} · {} · CC BY-SA 4.0", article.edition.name())));
+    blocks.push(quiet(format!(
+        "{wiki} · {} · CC BY-SA 4.0",
+        crate::screens::format::language_name(article.edition.code(), l10n)
+    )));
     blocks
 }

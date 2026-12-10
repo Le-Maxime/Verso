@@ -57,7 +57,7 @@ fn catalog() -> Vec<Pack> {
 #[test]
 fn search_matches_english_and_native_names_and_pair_codes() {
     let packs = catalog();
-    let found = |query| ids(&packs, &arrange(&packs, &[], query));
+    let found = |query| ids(&packs, &arrange(&packs, &[], query, L10n::english()));
     assert_eq!(found("German"), ["de", "de-en"]);
     assert_eq!(found("deutsch"), ["de", "de-en"]);
     assert_eq!(found("FRANCAIS"), ["fr-en"]);
@@ -78,7 +78,7 @@ fn book_languages_come_first() {
     let packs = catalog();
     let order = |books: &[&str], query| {
         let books: Vec<String> = books.iter().map(|s| s.to_string()).collect();
-        ids(&packs, &arrange(&packs, &books, query))
+        ids(&packs, &arrange(&packs, &books, query, L10n::english()))
     };
     assert_eq!(order(&[], ""), ["en-thesaurus", "en-wiktionary", "fr-en", "de", "de-en", "ru-en"]);
     assert_eq!(
