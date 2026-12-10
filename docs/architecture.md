@@ -156,6 +156,8 @@ z-order (bottom to top): active `Screen` → `TopDrawer` → queued startup
   `height × width` canvas and transpose it in 4×4 blocks with ARM `PLD`
   prefetch; upside down reverses each row. Sleep covers stay portrait, upright
   as the device is held (turned 90° onto a landscape canvas).
+- The simulator's `colorsoft` preset can preview Kaleido 3 color (`C` key,
+  `platform/kaleido.rs`): 300-dpi luma with 2×2 averaged 150-dpi muted chroma.
 - **Dark mode:** screens draw light-polarity pixels; `Writer` flips them on the
   copy into `/dev/fb0` (and simulators), while covers, behind-cover strips,
   sleep covers, viewer images and crengine book images/colored text pre-flip so pictures stay
@@ -190,9 +192,11 @@ against the previous frame in **16×16 tiles**:
   hint (default `Ui`), merge into rectangles, drop rects subsumed by stronger
   forced updates, and sort **non-flashing before `Clean` and `Full`** so
   non-blocking flashes never stall same-frame chrome updates.
-- **Frame check (`frame_watch.rs`):** for 10 s after the launch frame, Verso
+- **Frame check (`frame_watch.rs`):** after the launch and wake frames the log
+  says whether the framebuffer still holds Verso's frame (2 s later on the
+  Kindle, and at the first touch). For 10 s after the launch frame it also
   looks every 0.1 s and draws the whole screen again (`Ui`) if Amazon's UI
-  drew over it; the log reports whether launch and wake frames stayed.
+  drew over it.
 - **Image viewer (`screens/reader/image_viewer.rs`):** `Page.image_rects`
   indexes rendered `<img>`/`<svg>` boxes; long-pressing an eligible image
   (`≥ 8 mm` on either side) requests `Command::Image`, which decodes once onto

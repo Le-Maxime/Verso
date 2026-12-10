@@ -108,7 +108,9 @@ impl FontList {
         fonts.retain(|f| !(first == FirstFont::Inter && f.name.eq_ignore_ascii_case(INTER)));
         match first {
             FirstFont::None => {}
-            FirstFont::Publisher => fonts.insert(0, FontFace { name: "Publisher font".into(), file: None }),
+            FirstFont::Publisher => {
+                fonts.insert(0, FontFace { name: crate::document::PUBLISHER_FONT.into(), file: None })
+            }
             FirstFont::Inter => fonts.insert(0, FontFace { name: INTER.into(), file: None }),
         }
         let mut pager = Pager::new(1);

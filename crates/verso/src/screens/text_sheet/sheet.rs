@@ -145,8 +145,11 @@ impl TextSheet {
         let icon_gap = t.mm(1.2);
         let chev = Rect::new(r.right() - pad_r - t.icon_small, r.y, t.icon_small, r.h);
         cx.icon(Icon::ChevronRight, chev, t.icon_small, chev_fg);
-        let font_name: Cow<'_, str> =
-            if font_name == "Publisher font" { cx.l10n.t("font-publisher") } else { Cow::Borrowed(font_name) };
+        let font_name: Cow<'_, str> = if font_name == crate::document::PUBLISHER_FONT {
+            cx.l10n.t("font-publisher")
+        } else {
+            Cow::Borrowed(font_name)
+        };
         if self.wide {
             let val_rect = Rect::new(r.x + pad_l, r.y, (chev.x - icon_gap - (r.x + pad_l)).max(0), r.h);
             cx.line(&font_name, t.button.gray(fg), val_rect, HAlign::Left);

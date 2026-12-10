@@ -505,7 +505,7 @@ impl CreDocument {
         layout: &PageLayout,
         f: impl FnOnce(*mut sys::VersoCreDoc, &sys::VersoCreTypography) -> c_int,
     ) -> Result<c_int> {
-        let face = CString::new(if t.font == "Publisher font" { "Literata" } else { &t.font })?;
+        let face = CString::new(if t.font == super::PUBLISHER_FONT { "Literata" } else { &t.font })?;
         let mut t = t.clone();
         t.normalize();
         let px = t.font_px(dpi as f32);
@@ -524,7 +524,7 @@ impl CreDocument {
                 Alignment::Left => 1,
                 Alignment::Justify => 2,
             },
-            publisher: (t.font == "Publisher font") as c_int,
+            publisher: (t.font == super::PUBLISHER_FONT) as c_int,
             weight: t.weight,
             gamma_index: GAMMA_NONE + t.contrast,
             word_spacing: t.word_spacing,

@@ -3,7 +3,7 @@
 //! immediately on tap (or on lift after a held stepper) and apply to all books.
 use std::time::Instant;
 
-use crate::document::{Alignment, FontFace, Paragraphs, Typography};
+use crate::document::{Alignment, FontFace, PUBLISHER_FONT, Paragraphs, Typography};
 use crate::geom::Rect;
 use crate::gfx::{Family, HAlign, TextRenderer, TextStyle, Weight};
 use crate::i18n::L10n;
@@ -92,12 +92,12 @@ impl TextScreen {
         (note, sample)
     }
 
-    /// Typeface for the sample preview. `"Publisher font"` (or an unknown name)
+    /// Typeface for the sample preview. `PUBLISHER_FONT` (or an unknown name)
     /// falls back to Literata (`Family::Serif`) rather than registering an
     /// unknown name that cosmic-text would substitute with Inter.
     fn preview_family(&self, text: &mut TextRenderer) -> Family {
         let name = self.typography.font.as_str();
-        if name.is_empty() || name == "Publisher font" {
+        if name.is_empty() || name == PUBLISHER_FONT {
             return Family::Serif;
         }
         match self.fonts.iter().find(|f| f.name == name) {
