@@ -210,7 +210,7 @@ fn oversized_set_edits_preserve_saved_sets_and_survive_restart() {
     for i in 0.. {
         let mut candidate = preferences.clone();
         candidate.edit(Edit::Create { id: format!("set-{i}"), name: format!("Set {i}") }).unwrap();
-        if preference_bytes(&candidate).is_err() {
+        if preference_bytes(&candidate, crate::i18n::L10n::english()).is_err() {
             break;
         }
         preferences = candidate;
@@ -249,9 +249,9 @@ fn discovery_respects_the_preference_read_limit_without_partial_updates() {
     let f = Fixture::new();
     let mut preferences = Preferences::default();
     preferences.sets[0].name.clear();
-    let overhead = preference_bytes(&preferences).unwrap().len();
+    let overhead = preference_bytes(&preferences, crate::i18n::L10n::english()).unwrap().len();
     preferences.sets[0].name = "x".repeat(PREFERENCES_LIMIT - overhead);
-    assert_eq!(preference_bytes(&preferences).unwrap().len(), PREFERENCES_LIMIT);
+    assert_eq!(preference_bytes(&preferences, crate::i18n::L10n::english()).unwrap().len(), PREFERENCES_LIMIT);
     let path = f.store.dictionary_preferences();
     atomic(&path, &preferences).unwrap();
     assert_eq!(read_preferences(&path).unwrap().0, preferences, "exactly the limit is readable");

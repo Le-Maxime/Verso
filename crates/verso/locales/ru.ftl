@@ -507,6 +507,7 @@ pager-counter = { $current } из { $total }
 
 ## Contents, Footnote & Page View
 
+paged-text-error = Не удалось разместить этот текст: { $error }
 contents-title = Оглавление
 contents-leave-notes-out = Исключать примечания из прогресса
 contents-loading = Загрузка оглавления…
@@ -759,6 +760,7 @@ update-blocked = Запустите Verso обычным способом для
 update-action = Обновить
 update-later = Позже
 update-skip = Пропустить
+update-no-notes = К этому выпуску нет описания.
 update-meta-line = Загрузка { $size } · от { $date }
 update-meta-two-lines =
     Загрузка { $size }
@@ -1446,6 +1448,14 @@ sync-opt-kw-wifi = батарея, wi-fi
 
 ## Dictionaries & Lookup (#19)
 
+dicts-warn-folder-settings = Не удалось прочитать настройки папок словарей, поэтому поиск идёт только в папке Verso. { $error }
+dicts-warn-folder-absent = Папка { $folder } недоступна.
+dicts-warn-folder-limit = В папке { $folder } слишком много файлов; некоторые словари могут не найтись.
+dicts-warn-sets-not-added = Не удалось добавить новые словари в наборы. { $error }
+dicts-warn-prefs-unreadable = Не удалось прочитать настройки словарей, поэтому включены все словари в порядке обнаружения. Изменение любого словаря заменит сохранённые настройки. { $error }
+dicts-err-forget-present = Забыть можно только отсутствующий словарь. Сначала нажмите «Пересканировать».
+dicts-err-prefs-reread = Настройки словарей снова удалось прочитать, поэтому ничего не изменено. Повторите изменение.
+dicts-err-prefs-too-big = Настройки словарей превышают 1 МиБ. Удалите ненужные наборы или забудьте отсутствующие словари.
 dicts-assigned-to = Набор: { $name }
 dicts-built-in = Встроено
 dicts-card-always-bottom = Всегда внизу

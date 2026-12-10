@@ -13,6 +13,7 @@ use super::{
     sets::{DEFAULT, Edit, Preferences, Selection, Set},
 };
 use super::{Probe, dictzip::Definitions};
+use crate::i18n::L10n;
 use crate::{
     platform::Waker,
     store::{Store, atomic_bytes, default_dictionary_folders},
@@ -215,18 +216,16 @@ pub struct Worker {
 /// Source and configuration problems worth showing. An absent native or
 /// default folder is an ordinary empty installation; an absent folder the
 /// user added is reported.
-pub fn warnings(sources: &[Source], config_error: Option<&str>) -> Vec<String> {
+pub fn warnings(sources: &[Source], config_error: Option<&str>, l10n: L10n) -> Vec<String> {
     let defaults = default_dictionary_folders();
-    let config = config_error
-        .map(|e| format!("Dictionary folder settings couldn't be read, so only Verso's folder is searched. {e}"));
+    let config = config_error.map(|e| l10n.fmt("dicts-warn-folder-settings", &[("error", e.into())]));
+    let folder = |s: &Source| s.root.display().to_string();
     let sources = sources.iter().filter_map(|s| match &s.status {
         SourceStatus::Available => None,
         SourceStatus::Absent if s.native || s.downloads || defaults.contains(&s.root) => None,
-        SourceStatus::Absent => Some(format!("{} is not available.", s.root.display())),
+        SourceStatus::Absent => Some(l10n.fmt("dicts-warn-folder-absent", &[("folder", folder(s).into())])),
         SourceStatus::Unreadable(e) => Some(e.clone()),
-        SourceStatus::LimitReached => {
-            Some(format!("{} has too many files; some dictionaries may be missing.", s.root.display()))
-        }
+        SourceStatus::LimitReached => Some(l10n.fmt("dicts-warn-folder-limit", &[("folder", folder(s).into())])),
     });
     config.into_iter().chain(sources).collect()
 }
@@ -266,13 +265,9 @@ fn read_preferences(path: &std::path::Path) -> anyhow::Result<(Preferences, bool
     }
     Preferences::parse(&super::bounded_read(path, PREFERENCES_LIMIT)?)
 }
-const REREAD: &str = "Dictionary preferences could be read again, so nothing was changed. Make the change again.";
-fn preference_bytes(preferences: &Preferences) -> anyhow::Result<Vec<u8>> {
+fn preference_bytes(preferences: &Preferences, l10n: L10n) -> anyhow::Result<Vec<u8>> {
     let bytes = serde_json::to_vec(preferences)?;
-    anyhow::ensure!(
-        bytes.len() <= PREFERENCES_LIMIT,
-        "Dictionary preferences exceed the 1 MiB limit. Remove unused sets or forget missing dictionaries first."
-    );
+    anyhow::ensure!(bytes.len() <= PREFERENCES_LIMIT, l10n.t("dicts-err-prefs-too-big"));
     Ok(bytes)
 }
 /// A lookup that failed in a dictionary.
@@ -379,18 +374,20 @@ impl Inner {
                     }
                 }
                 self.failed_queries.retain(|id, _| catalog.dictionaries.iter().any(|d| d.id == *id));
-                self.warnings = warnings(&catalog.sources, folders.error.as_deref());
+                self.warnings = warnings(&catalog.sources, folders.error.as_deref(), self.store.l10n());
                 self.catalog = catalog;
                 let mut candidate = self.preferences.clone();
                 if candidate.discover(&self.catalog.dictionaries) {
-                    match preference_bytes(&candidate) {
+                    match preference_bytes(&candidate, self.store.l10n()) {
                         Ok(_) => {
                             self.preferences = candidate;
                             if self.prefs_error.is_none() {
                                 self.save();
                             }
                         }
-                        Err(e) => self.warnings.push(format!("New dictionaries couldn't be added to sets. {e:#}")),
+                        Err(e) => self.warnings.push(
+                            self.store.l10n().fmt("dicts-warn-sets-not-added", &[("error", format!("{e:#}").into())]),
+                        ),
                     }
                 }
                 self.fresh = true;
@@ -401,7 +398,7 @@ impl Inner {
     }
     /// Writes the whole preference file, replacing a damaged one.
     fn save(&mut self) {
-        self.save_error = preference_bytes(&self.preferences)
+        self.save_error = preference_bytes(&self.preferences, self.store.l10n())
             .and_then(|bytes| atomic_bytes(&self.prefs_path, &bytes))
             .err()
             .map(|e| format!("{e:#}"));
@@ -431,7 +428,7 @@ impl Inner {
             return Ok(());
         }
         if self.reread() {
-            return Err(REREAD.into());
+            return Err(self.store.l10n().t("dicts-err-prefs-reread").into_owned());
         }
         self.save();
         self.save_error.clone().map_or(Ok(()), Err)
@@ -441,10 +438,10 @@ impl Inner {
     fn edit_preferences(&mut self, edit: Edit) -> anyhow::Result<()> {
         // A damaged file may have been a passing read failure, even after an
         // earlier edit's save failed too.
-        anyhow::ensure!(!self.reread(), REREAD);
+        anyhow::ensure!(!self.reread(), self.store.l10n().t("dicts-err-prefs-reread"));
         let mut candidate = self.preferences.clone();
         candidate.edit(edit)?;
-        preference_bytes(&candidate)?;
+        preference_bytes(&candidate, self.store.l10n())?;
         self.preferences = candidate;
         self.save();
         Ok(())
@@ -461,7 +458,7 @@ impl Inner {
         let result = downloads::swap_in(&folder, pack, staged, &self.store.dictionary_cache()).map(|ids| {
             let mut candidate = self.preferences.clone();
             if self.prefs_error.is_none() && candidate.assign(&ids, &pack.languages.from) {
-                match preference_bytes(&candidate) {
+                match preference_bytes(&candidate, self.store.l10n()) {
                     Ok(_) => {
                         self.preferences = candidate;
                         self.save();
@@ -876,12 +873,11 @@ impl Inner {
                 .warnings
                 .iter()
                 .cloned()
-                .chain(self.prefs_error.as_ref().map(|e| {
-                    format!(
-                        "Dictionary preferences couldn't be read, so every dictionary is on, in the order found. \
-                     Changing a dictionary replaces the saved preferences. {e}"
-                    )
-                }))
+                .chain(
+                    self.prefs_error
+                        .as_ref()
+                        .map(|e| self.store.l10n().fmt("dicts-warn-prefs-unreadable", &[("error", e.as_str().into())])),
+                )
                 .collect(),
             selected,
             sets: self.preferences.sets.clone(),
@@ -935,7 +931,7 @@ impl Inner {
         let error = if let Edit::Forget { dictionary, .. } = &edit
             && self.catalog.dictionaries.iter().any(|d| d.id == *dictionary)
         {
-            Some("Only a missing dictionary can be forgotten. Rescan first.".into())
+            Some(self.store.l10n().t("dicts-err-forget-present").into_owned())
         } else {
             self.edit_preferences(edit).err().map(|e| e.to_string())
         };

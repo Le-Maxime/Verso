@@ -6,12 +6,10 @@
 use crate::{
     geom::Rect,
     gfx::{StyledBlock, StyledParagraph, Weight},
+    i18n::L10n,
     screens::paged_text::PagedText,
     ui::theme::{INK2, Theme},
 };
-
-/// Shown for a release without notes.
-const NO_NOTES: &str = "No notes for this release.";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
@@ -72,10 +70,10 @@ pub fn blocks(notes: &str, t: &Theme) -> Vec<StyledBlock> {
 
 /// The notes in pages at `area` (see `PagedText::place`), or a line
 /// saying there are none.
-pub fn paged(notes: &str, area: Rect, t: &Theme) -> PagedText {
+pub fn paged(notes: &str, area: Rect, t: &Theme, l10n: L10n) -> PagedText {
     let mut blocks = blocks(notes, t);
     if blocks.is_empty() {
-        blocks = self::blocks(NO_NOTES, t);
+        blocks = self::blocks(&l10n.t("update-no-notes"), t);
     }
     let mut text = PagedText::new(blocks, "release note");
     text.place(area, t);
@@ -120,7 +118,7 @@ mod tests {
         );
         assert!(parts("").is_empty() && parts("\n  \n").is_empty());
         let t = Theme::for_dpi(300);
-        let none = paged("  ", Rect::new(0, 0, 900, 900), &t);
-        assert!(matches!(none.blocks(), [StyledBlock::Paragraph(p)] if p.text == NO_NOTES));
+        let none = paged("  ", Rect::new(0, 0, 900, 900), &t, L10n::english());
+        assert!(matches!(none.blocks(), [StyledBlock::Paragraph(p)] if p.text == "No notes for this release."));
     }
 }

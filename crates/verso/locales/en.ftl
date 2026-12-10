@@ -499,6 +499,8 @@ pager-counter = { $current } of { $total }
 
 ## Contents, Footnote & Page View
 
+# A note, synopsis or release notes that couldn't be laid out; $error is technical.
+paged-text-error = Couldn't lay out this text: { $error }
 contents-title = Contents
 contents-leave-notes-out = Leave notes out of progress
 contents-loading = Loading contents…
@@ -708,6 +710,7 @@ update-blocked = Start Verso normally to install updates.
 update-action = Update
 update-later = Later
 update-skip = Skip this version
+update-no-notes = No notes for this release.
 update-meta-line = { $size } download · released { $date }
 update-meta-two-lines =
     { $size } download
@@ -1379,6 +1382,15 @@ sync-opt-kw-wifi = sync, wireless, battery
 
 ## Dictionaries & Lookup (#19)
 
+# $error is a technical reason; $folder a path.
+dicts-warn-folder-settings = Dictionary folder settings couldn't be read, so only Verso's folder is searched. { $error }
+dicts-warn-folder-absent = { $folder } is not available.
+dicts-warn-folder-limit = { $folder } has too many files; some dictionaries may be missing.
+dicts-warn-sets-not-added = New dictionaries couldn't be added to sets. { $error }
+dicts-warn-prefs-unreadable = Dictionary preferences couldn't be read, so every dictionary is on, in the order found. Changing a dictionary replaces the saved preferences. { $error }
+dicts-err-forget-present = Only a missing dictionary can be forgotten. Rescan first.
+dicts-err-prefs-reread = Dictionary preferences could be read again, so nothing was changed. Make the change again.
+dicts-err-prefs-too-big = Dictionary preferences exceed the 1 MiB limit. Remove unused sets or forget missing dictionaries first.
 dicts-assigned-to = Assigned to { $name }
 dicts-built-in = Built-in
 dicts-card-always-bottom = Always at the bottom

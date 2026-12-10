@@ -83,7 +83,7 @@ impl OfferSheet {
         let mut this = Self {
             sheet: sheet(format!("Verso {}", offer.version), t.mm(100.0), screen, t),
             screen,
-            notes: release_notes::paged(&offer.notes, Rect::default(), t),
+            notes: release_notes::paged(&offer.notes, Rect::default(), t, l10n),
             offer,
             meta: Rect::default(),
             blocked,
@@ -673,7 +673,7 @@ impl WhatsNewSheet {
             screen,
             from,
             from_rect: Rect::default(),
-            notes: release_notes::paged(notes, Rect::default(), t),
+            notes: release_notes::paged(notes, Rect::default(), t, l10n),
             ok: Button::new(l10n.t("common-ok"), ButtonKind::Primary),
             updates,
         };
