@@ -592,8 +592,8 @@ pub(super) fn fit_samples(
     l10n: L10n,
 ) -> Vec<crate::ui::fit::Parts> {
     let mut samples = report::fit_samples(t, screen, text, l10n);
-    samples.extend(translate::fit_samples(t, screen, l10n));
-    samples.extend(text_files::fit_samples(t, screen, l10n));
+    samples.extend(translate::fit_samples(t, screen, text, l10n));
+    samples.extend(text_files::fit_samples(t, screen, text, l10n));
     samples
 }
 

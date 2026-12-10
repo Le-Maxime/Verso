@@ -723,9 +723,16 @@ fn file_title(path: &std::path::Path) -> String {
 
 /// The reader's own sheets, for `screens/fit_tests.rs`.
 #[cfg(test)]
-pub(super) fn fit_samples(t: &Theme, screen: Rect, l10n: L10n) -> Vec<crate::ui::fit::Parts> {
+pub(super) fn fit_samples(
+    t: &Theme,
+    screen: Rect,
+    text: &mut crate::gfx::TextRenderer,
+    l10n: L10n,
+) -> Vec<crate::ui::fit::Parts> {
     let mut samples = end::fit_samples(t, screen, l10n);
     samples.extend(offer::fit_samples(t, screen, l10n));
+    samples.extend(SearchBar::new(t, screen, l10n).fit_samples(t, text));
+    samples.extend(layout::fit_samples(t, screen, text, l10n));
     samples
 }
 

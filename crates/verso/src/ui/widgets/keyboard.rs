@@ -8,11 +8,13 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 
 use crate::geom::Rect;
-use crate::gfx::{Family, HAlign, Icon, TextStyle, Weight};
+use crate::gfx::{Family, HAlign, Icon, TextRenderer, TextStyle, Weight};
+use crate::i18n::L10n;
 use crate::platform::{RefreshMode, TextInput};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{FILL, INK, INK_FILL, INK3, LINE, PAPER, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
+use crate::ui::widgets::button::shrink_to_fit;
 
 /// A layout the keyboard can type in, saved by its language code.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -172,6 +174,7 @@ impl Key {
         }
     }
 
+    /// Draws the key; the submit key shows `submit` (`Keyboard::submit_label`).
     fn draw(&self, cx: &mut DrawCx, shift: Shift, submit: &str) {
         let t = cx.theme;
         let (r, radius, border) = (self.rect, t.radius, t.border as f32);
@@ -222,19 +225,13 @@ impl Key {
             }
             KeyFace::Text(label) => Cow::Borrowed(label),
             KeyFace::Char => Cow::Borrowed(self.char(shift).unwrap_or_default().encode_utf8(&mut buf)),
-            KeyFace::Submit => {
-                if submit.is_empty() {
-                    cx.l10n.t("keyboard-search")
-                } else {
-                    Cow::Borrowed(submit)
-                }
-            }
+            KeyFace::Submit => Cow::Borrowed(submit),
         };
         let label = label.as_ref();
         let text = match style {
             KeyStyle::Letter => TextStyle::new(t.pt(10.5), Weight::Regular, Family::Sans).gray(fg),
             KeyStyle::Function | KeyStyle::Active => TextStyle::new(t.pt(9.5), Weight::Regular, Family::Sans).gray(fg),
-            KeyStyle::Primary => t.button.gray(fg),
+            KeyStyle::Primary => shrink_to_fit(cx.text, label, t.button, label_room(r, t)).gray(fg),
             KeyStyle::Space => t.small.gray(fg),
         };
         if caps_bar {
@@ -248,6 +245,11 @@ impl Key {
             cx.line(label, text, r.inset_xy(t.mm(0.8), 0), HAlign::Center);
         }
     }
+}
+
+/// The width a label has on key `r`.
+fn label_room(r: Rect, t: &Theme) -> i32 {
+    r.w - 2 * t.mm(0.8)
 }
 
 #[derive(Default)]
@@ -556,9 +558,38 @@ impl Keyboard {
         }
         cx.fill(self.rect, PAPER);
         cx.hline(self.rect.y, self.rect.x, self.rect.right(), cx.theme.hairline, LINE);
+        let submit = self.submit_label(cx.text, cx.l10n, cx.theme);
         for key in &self.keys {
-            key.draw(cx, self.shift, &self.submit);
+            key.draw(cx, self.shift, &submit);
         }
+    }
+
+    /// The submit key's label: its own (or "Search"), shrunk as button labels
+    /// are; one that doesn't fit even then, as a long translation of "Save"
+    /// on a 6" screen, says "Done" instead.
+    fn submit_label(&self, text: &mut TextRenderer, l10n: L10n, t: &Theme) -> Cow<'_, str> {
+        let own = if self.submit.is_empty() { l10n.t("keyboard-search") } else { Cow::Borrowed(self.submit.as_ref()) };
+        let Some(room) = self.keys.iter().find(|k| matches!(k.face, KeyFace::Submit)).map(|k| label_room(k.rect, t))
+        else {
+            return own;
+        };
+        let fits = |text: &mut TextRenderer, s: &str| {
+            let style = shrink_to_fit(text, s, t.button, room);
+            text.width(s, style) <= room as f32
+        };
+        if fits(text, &own) { own } else { l10n.t("action-done") }
+    }
+
+    /// The submit key's label area and the width its label takes there, for
+    /// `screens/fit_tests.rs`.
+    #[cfg(test)]
+    pub fn submit_fit(&self, text: &mut TextRenderer, l10n: L10n, t: &Theme) -> (Rect, i32) {
+        let key = self.keys.iter().find(|k| matches!(k.face, KeyFace::Submit)).expect("placed with a submit key");
+        let room = label_room(key.rect, t);
+        let label = self.submit_label(text, l10n, t);
+        let style = shrink_to_fit(text, &label, t.button, room);
+        let needed = text.width(&label, style).ceil() as i32;
+        (Rect { w: room, ..key.rect.inset_xy(t.mm(0.8), 0) }, needed)
     }
 }
 

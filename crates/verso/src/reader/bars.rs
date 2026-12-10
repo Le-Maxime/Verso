@@ -88,11 +88,12 @@ impl BarData<'_> {
     fn last_main(&self) -> usize {
         self.hidden().last_main_page(self.pages)
     }
-    /// Main pages after this one in a chapter that ends before page `end`.
-    fn pages_left(&self, end: usize) -> String {
+    /// Main pages after this one in a chapter that ends before page `end`,
+    /// worded by message `id`.
+    fn pages_left(&self, end: usize, id: &str) -> String {
         let h = self.hidden();
         let left = h.main_before(end).saturating_sub(h.main_before(self.page + 1));
-        self.l10n.count("reader-bar-pages-left", left)
+        self.l10n.count(id, left)
     }
     /// The book percentage; the last main page always reads 100%.
     pub fn percent(&self) -> u32 {
@@ -117,11 +118,12 @@ impl BarData<'_> {
             BarItem::ChapterTitle => ItemText::title(&self.chapter().0),
             BarItem::ChapterPagesLeft => {
                 let (title, _, end) = self.chapter();
-                ItemText { head: title.into_owned(), tail: format!(" · {}", self.pages_left(end)), battery: None }
+                let left = self.pages_left(end, "reader-bar-chapter-pages-left");
+                ItemText { head: title.into_owned(), tail: format!(" · {left}"), battery: None }
             }
             BarItem::BookTitle => ItemText::title(&self.book_title()),
             BarItem::Author => ItemText::title(self.author.trim()),
-            BarItem::PagesLeft => ItemText::short(self.pages_left(self.chapter().2)),
+            BarItem::PagesLeft => ItemText::short(self.pages_left(self.chapter().2, "reader-bar-pages-left")),
             BarItem::PageInChapter => match self.hidden().page_number(self.page) {
                 PageNumber::Main(_) => {
                     let (_, start, end) = self.chapter();

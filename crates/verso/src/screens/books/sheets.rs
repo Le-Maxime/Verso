@@ -440,10 +440,12 @@ pub(in crate::screens) fn fit_samples(
         selection::selection_delete_message(&files::Contents { books: 12, folders: 2, other_files: 3 }, true, l10n);
     let confirm = ConfirmDelete::new(t, screen, (), l10n.t("library-delete-selection-title"), message, l10n);
     let jump = PageJump::new(t, screen, 3, 10, l10n);
+    let (key, key_needed) = name.keyboard.submit_fit(text, l10n, t);
     let mut samples = vec![
         Parts::new("NameSheet", name.sheet.rect(), [name.cancel.rect(), name.submit.rect()])
             .body(name.error_rect, error)
             .keyboard(name.keyboard.rect()),
+        Parts::new("NameSheet keyboard submit key", name.sheet.rect(), []).title(key, key_needed),
         Parts::new("CrashSheet", crash.sheet.rect(), [crash.ok.rect()])
             .body(crash.body, text_h(text, &crash.message(), t.small, crash.body.w)),
         Parts::new("Details", details.sheet.rect(), [details.pager.rect()]).body(details.text, line(t.body)),

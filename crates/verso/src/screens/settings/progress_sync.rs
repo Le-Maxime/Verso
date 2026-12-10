@@ -202,7 +202,7 @@ impl Page for ProgressSyncPage {
         let server = Row::link("server", PageId::SyncServer.title(l10n))
             .value(server_summary(&s, l10n))
             .opens(PageId::SyncServer);
-        let options = Row::link("options", PageId::ProgressSyncOptions.title(l10n))
+        let options = Row::link("options", l10n.t("sync-options-row"))
             .value(options_summary(&s, l10n))
             .opens(PageId::ProgressSyncOptions);
         let status = self.asking.id.is_none().then(|| self.env.store.sync_started().map(|service| service.status()));

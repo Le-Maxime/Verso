@@ -3,6 +3,12 @@
 use super::*;
 
 impl Books {
+    /// The style of a top-bar title (Home, Search): shrunk as button labels
+    /// are where a translation is longer than the room left of the battery
+    /// on a 6" screen.
+    pub(super) fn top_title_fit(&self, text: &mut crate::gfx::TextRenderer, title: &str, t: &Theme) -> TextStyle {
+        crate::ui::widgets::button::shrink_to_fit(text, title, top_title_style(t, self.screen), self.title_rect.w)
+    }
     /// Library folder header subtitle: `paste_reason_with(l10n)` whenever Paste
     /// is disabled, otherwise `"Scanning…"` or the smart folder/book count
     /// (counting all books in this folder and its subfolders).
@@ -140,15 +146,16 @@ impl Screen for Books {
             selection.paste.enabled = paste_enabled;
             selection.draw(cx);
         } else {
-            if self.is_home() {
-                cx.line(&cx.l10n.t("home-title"), top_title_style(t, self.screen), self.title_rect, HAlign::Left);
+            let title = if self.is_home() {
+                Some(cx.l10n.t("home-title"))
             } else if self.search.is_some() {
-                cx.line(
-                    &cx.l10n.t("library-search-title"),
-                    top_title_style(t, self.screen),
-                    self.title_rect,
-                    HAlign::Left,
-                );
+                Some(cx.l10n.t("library-search-title"))
+            } else {
+                None
+            };
+            if let Some(title) = title {
+                let style = self.top_title_fit(cx.text, &title, t);
+                cx.line(&title, style, self.title_rect, HAlign::Left);
             } else {
                 self.home_action.draw(cx);
             }

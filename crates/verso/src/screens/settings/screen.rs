@@ -658,6 +658,21 @@ pub(super) mod tests {
                         }
                     }
                 }
+                if let Kind::Link { value: Some(value), .. } = &row.kind {
+                    // As `List::draw` lays out a chevron row: the value takes
+                    // at most half, the label the rest. Beside a value shown
+                    // whole the label is whole too; a longer value (About's)
+                    // cuts both.
+                    let value_w = text.width(value, t.body).ceil() as i32;
+                    let room = placed.control.w - t.icon_small - t.mm(1.0) - value_w - t.mm(3.0);
+                    let needed = text.width(&row.label, t.body).ceil() as i32;
+                    if value_w <= placed.control.w / 2 && needed > room {
+                        fail(format!(
+                            "{}'s label {:?} needs {needed} px beside its value, it has {room}",
+                            row.id, row.label
+                        ));
+                    }
+                }
                 if let Some(note) = &row.note {
                     let needed = text_h(&mut text, note, t.small, placed.note.w);
                     if needed > placed.note.h {

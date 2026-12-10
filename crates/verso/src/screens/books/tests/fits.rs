@@ -250,6 +250,13 @@ fn books_layout_fits_six_screens() -> anyhow::Result<()> {
         assert!(books.settings_action.rect().right() < books.exit.rect().x, "{w}x{h}: gap before Exit");
         assert!(books.home_action.rect().right() <= books.battery_rect.x, "{w}x{h}");
         assert!(books.exit.rect().right() <= screen.right(), "{w}x{h}");
+        // The titles there fit left of the battery in every language.
+        for &l10n in crate::i18n::locales() {
+            for title in [l10n.t("home-title"), l10n.t("library-search-title")] {
+                let style = books.top_title_fit(&mut text, &title, &t);
+                assert!(text.width(&title, style) <= books.title_rect.w as f32, "{w}x{h}: {title}");
+            }
+        }
 
         // Home: Continue, Recent books, the notice and the two bottom cards in bounds.
         assert!(books.home_view.continue_rect.y >= t.top_bar, "{w}x{h}");

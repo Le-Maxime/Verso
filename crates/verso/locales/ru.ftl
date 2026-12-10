@@ -240,16 +240,16 @@ sort-series = Серии
 sort-recently-read = Недавно прочитанные
 sort-recently-added = Недавно добавленные
 bar-item-chapter-title = Название главы
-bar-item-chapter-pages-left = Глава и остаток страниц
+bar-item-chapter-pages-left = Глава и остаток
 bar-item-book-title = Название книги
 bar-item-author = Автор
-bar-item-pages-left = Страниц до конца главы
+bar-item-pages-left = Стр. до конца главы
 bar-item-page-in-chapter = Страница в главе
-bar-item-time-left-chapter = Время до конца главы
+bar-item-time-left-chapter = Время до конца гл.
 bar-item-percent = Процент
 bar-item-page-total = Стр. / всего
 bar-item-book-page = Страница книги
-bar-item-time-left-book = Время до конца книги
+bar-item-time-left-book = Время до конца кн.
 bar-item-clock-24 = Часы (24 ч)
 bar-item-clock-12 = Часы (12 ч)
 bar-item-battery = Батарея
@@ -260,6 +260,7 @@ reader-bar-pages-left =
         [many] { $count } страниц до конца
        *[other] { $count } страницы до конца
     }
+reader-bar-chapter-pages-left = ещё { $count } стр.
 reader-bar-time-left-chapter = { $time } до конца главы
 reader-bar-time-left-book = { $time } до конца книги
 annotation-style-highlight = Выделение
@@ -500,6 +501,7 @@ orientation-landscape-flipped = Альбомный перевёрнутый
 rotation-tap-top = Нажмите на сторону, которая должна быть сверху.
 rotation-auto-rotate = Автоповорот
 keyboard-search = Поиск
+pager-counter = { $current } из { $total }
 
 ## Contents, Footnote & Page View
 
@@ -1371,6 +1373,7 @@ sync-search = Синхронизация
 sync-off-note = Продолжайте чтение с того же места на телефоне, в веб-читалке или на другой электронной книге через сервер синхронизации BookOrbit или KOReader.
 sync-check-server = Проверять сервер
 sync-send-position = Отправлять позицию
+sync-options-row = Параметры
 sync-kw-sync = синхронизация, позиция, сервер
 sync-kw-check = проверка, синхронизация
 sync-kw-send = отправка, синхронизация
@@ -2241,10 +2244,10 @@ bookmark-remove-action = Удалить
 search-title = Поиск в книге
 search-placeholder = Слово или фраза
 search-submit = Поиск
-search-return = Вернуться
+search-return = Назад
 search-return-page = Вернуться к стр. { $page }
 search-result-page = { $chapter } · стр. { $page }
-search-results = Результаты
+search-results = Все
 search-show-bar = Показать панель
 search-counter = { $current } из { $total }
 search-prompt = Введите слово или фразу

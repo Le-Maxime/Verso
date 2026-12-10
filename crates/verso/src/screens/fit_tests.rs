@@ -32,7 +32,7 @@ fn every_sheet_fits_every_screen() {
                 samples.extend(super::text_sheet::fit_samples(&t, screen, loc));
                 samples.extend(super::page_view::fit_samples(&t, screen, loc));
                 samples.extend(super::reader_menu::fit_samples(&t, screen, text, loc));
-                samples.extend(super::reader::fit_samples(&t, screen, loc));
+                samples.extend(super::reader::fit_samples(&t, screen, text, loc));
                 samples.extend(super::dictionary::fit_samples(&t, screen, loc));
                 for parts in &samples {
                     errors

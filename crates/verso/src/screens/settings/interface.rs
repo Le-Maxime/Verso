@@ -72,7 +72,7 @@ impl Page for InterfacePage {
                 Row::link("top_drawer", PageId::TopDrawer.title(l10n))
                     .value(PageId::TopDrawer.summary(store))
                     .opens(PageId::TopDrawer),
-                Row::link("keyboard", PageId::KeyboardLayouts.title(l10n))
+                Row::link("keyboard", PageId::KeyboardLayouts.short_title(l10n))
                     .value(PageId::KeyboardLayouts.summary(store))
                     .keywords(l10n.keywords("interface-kw-keyboard"))
                     .opens(PageId::KeyboardLayouts),

@@ -248,6 +248,12 @@ reader-bar-pages-left =
         [one] { $count } page left
        *[other] { $count } pages left
     }
+# Pages left after the chapter title in "Chapter and pages left"; keep it short.
+reader-bar-chapter-pages-left =
+    { $count ->
+        [one] { $count } page left
+       *[other] { $count } pages left
+    }
 reader-bar-time-left-chapter = { $time } left in chapter
 reader-bar-time-left-book = { $time } left in book
 annotation-style-highlight = Highlight
@@ -487,6 +493,7 @@ orientation-landscape-flipped = Landscape upside down
 rotation-tap-top = Tap the side that should be the top.
 rotation-auto-rotate = Auto-rotate
 keyboard-search = Search
+pager-counter = { $current } of { $total }
 
 ## Contents, Footnote & Page View
 
@@ -1302,6 +1309,8 @@ sync-search = Progress sync
 sync-off-note = Pick up where you left off on a phone, a web reader or another e-reader, through a BookOrbit or KOReader sync server.
 sync-check-server = Check the server
 sync-send-position = Send my position
+# The row on Progress sync that opens Sync options; a short form of its title.
+sync-options-row = Sync options
 sync-kw-sync = sync, position, bookorbit, koreader, server
 sync-kw-check = sync, automatic, manual, pull
 sync-kw-send = sync, automatic, manual, push

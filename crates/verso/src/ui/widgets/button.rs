@@ -87,6 +87,14 @@ impl Button {
         self.rect
     }
 
+    /// A text button's label area and the width its label takes there,
+    /// shrunk as `draw` does, for `screens/fit_tests.rs`.
+    #[cfg(test)]
+    pub fn label_fit(&self, text: &mut TextRenderer, t: &Theme) -> (Rect, i32) {
+        let (style, pad) = fit_label(text, &self.label, t.button, self.rect.w, t);
+        (self.rect.inset_xy(pad, 0), text.width(&self.label, style).ceil() as i32)
+    }
+
     pub fn is_pressed(&self) -> bool {
         self.press.is_down()
     }

@@ -139,10 +139,22 @@ impl InputPanel {
         }
     }
 
-    /// The panel's touch targets and keyboard, for `screens/fit_tests.rs`.
+    /// The panel's touch targets and keyboard, and its submit key's label,
+    /// for `screens/fit_tests.rs`.
     #[cfg(test)]
-    pub(super) fn fit_parts(&self, name: &'static str) -> crate::ui::fit::Parts {
+    pub(super) fn fit_parts(
+        &self,
+        name: &'static str,
+        text: &mut crate::gfx::TextRenderer,
+        t: &Theme,
+        l10n: L10n,
+    ) -> Vec<crate::ui::fit::Parts> {
+        use crate::ui::fit::Parts;
         let targets = [self.field_rect, self.cancel.rect(), self.save.rect()];
-        crate::ui::fit::Parts::new(name, self.screen, targets).keyboard(self.keyboard.rect())
+        let (key, needed) = self.keyboard.submit_fit(text, l10n, t);
+        vec![
+            Parts::new(name, self.screen, targets).keyboard(self.keyboard.rect()),
+            Parts::new("Panel keyboard submit key", self.screen, []).title(key, needed),
+        ]
     }
 }

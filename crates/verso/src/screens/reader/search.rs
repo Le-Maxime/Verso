@@ -755,6 +755,27 @@ impl SearchBar {
         self.rect
     }
 
+    /// The bar's buttons and the labels of Results and Return, for
+    /// `screens/fit_tests.rs`.
+    #[cfg(test)]
+    pub fn fit_samples(&self, t: &Theme, text: &mut crate::gfx::TextRenderer) -> Vec<crate::ui::fit::Parts> {
+        use crate::ui::fit::Parts;
+        let buttons = [
+            self.previous.rect(),
+            self.next.rect(),
+            self.results.rect(),
+            self.back.rect(),
+            self.fold.rect(),
+            self.close.rect(),
+        ];
+        let mut samples = vec![Parts::new("SearchBar", self.rect, buttons)];
+        for (name, button) in [("SearchBar Results", &self.results), ("SearchBar Return", &self.back)] {
+            let (room, needed) = button.label_fit(text, t);
+            samples.push(Parts::new(name, self.rect, []).title(room, needed));
+        }
+        samples
+    }
+
     #[cfg(test)]
     pub fn results_label(&self) -> &str {
         &self.results.label

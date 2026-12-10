@@ -172,6 +172,20 @@ impl PopupMenu {
         )
     }
 
+    /// Where item `k`'s label goes: after its icon, before its check mark.
+    pub fn text_rect(&self, k: usize, theme: &Theme) -> Rect {
+        let ir = self.item_rect(k, theme);
+        let mut x = ir.x + theme.mm(4.0) - theme.border;
+        if self.items.get(k).is_some_and(|item| item.0.is_some()) {
+            x += theme.icon_small + theme.mm(3.0);
+        }
+        let mut right = ir.right() - theme.mm(3.0);
+        if self.checked == Some(k) {
+            right -= theme.icon_small + theme.mm(2.0);
+        }
+        Rect::new(x, ir.y, right - x, ir.h)
+    }
+
     /// The segmented control's rect, if the menu has a choice.
     pub fn choice_rect(&self) -> Option<Rect> {
         self.choice.as_ref().map(|c| c.control.rect())
@@ -240,17 +254,15 @@ impl PopupMenu {
             } else {
                 INK
             };
-            let mut text_x = ir.x + t.mm(4.0) - t.border;
+            let text = self.text_rect(k, t);
             if let Some(icon) = item.0 {
-                cx.icon(icon, Rect::new(text_x, ir.y, t.icon_small, ir.h), t.icon_small, fg);
-                text_x += t.icon_small + t.mm(3.0);
+                let x = text.x - t.icon_small - t.mm(3.0);
+                cx.icon(icon, Rect::new(x, ir.y, t.icon_small, ir.h), t.icon_small, fg);
             }
-            let mut right = ir.right() - t.mm(3.0);
             if self.checked == Some(k) {
-                cx.icon(Icon::Check, Rect::new(right - t.icon_small, ir.y, t.icon_small, ir.h), t.icon_small, fg);
-                right -= t.icon_small + t.mm(2.0);
+                let x = ir.right() - t.mm(3.0) - t.icon_small;
+                cx.icon(Icon::Check, Rect::new(x, ir.y, t.icon_small, ir.h), t.icon_small, fg);
             }
-            let text = Rect::new(text_x, ir.y, right - text_x, ir.h);
             cx.line(&item.1, t.body.gray(fg), text, HAlign::Left);
         }
         if let Some(choice) = &self.choice {

@@ -207,12 +207,17 @@ impl Page for TranslatePage {
 
 /// The panel for typing a key, above the keyboard, for `screens/fit_tests.rs`.
 #[cfg(test)]
-pub(super) fn fit_samples(t: &Theme, screen: Rect, l10n: L10n) -> Vec<crate::ui::fit::Parts> {
+pub(super) fn fit_samples(
+    t: &Theme,
+    screen: Rect,
+    text: &mut crate::gfx::TextRenderer,
+    l10n: L10n,
+) -> Vec<crate::ui::fit::Parts> {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::at(dir.path().join("data"));
     let _ = store.update_settings(|s| s.language = l10n.code().to_owned());
     let page = TranslatePage::new(t, screen, store, Waker::new(|| {}));
-    vec![page.panel.fit_parts("Translate key panel")]
+    page.panel.fit_parts("Translate key panel", text, t, l10n)
 }
 
 #[cfg(test)]

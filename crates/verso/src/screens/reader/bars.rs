@@ -293,6 +293,42 @@ mod tests {
         assert!(render(&off, "One").0.iter().all(|&p| p == PAPER), "no bars, no ink");
     }
 
+    /// Beside a time left in the centre, Chapter and pages left keeps some of
+    /// the chapter's title on a 6" screen in every language.
+    #[test]
+    fn chapter_and_pages_left_keeps_some_title_beside_a_centre_item() {
+        let t = Theme::for_dpi(167);
+        let style = BarStyle::page(&t);
+        let bar = PageLayout::default().geometry(600, 800, t.dpi).bottom_bar.unwrap();
+        let toc: Vec<_> = [("The Lighthouse Keeper", 0), ("Low Tide", 14)]
+            .into_iter()
+            .map(|(title, page)| TocEntry {
+                title: title.into(),
+                level: 1,
+                page,
+                position: Position::default(),
+                y: None,
+            })
+            .collect();
+        let mut text = TextRenderer::new();
+        for &l10n in crate::i18n::locales() {
+            let data = BarData { toc: &toc, title: "Dune", page: 0, pages: 340, l10n, ..BarData::default() };
+            let item = data.text(BarItem::ChapterPagesLeft).unwrap();
+            assert!(item.tail.contains("13"), "{}", item.tail);
+            let time = crate::screens::format::duration(8.0 * 60.0, l10n);
+            let centre = l10n.fmt("reader-bar-time-left-chapter", &[("time", time.into())]);
+            let mut width = |s: &str| text.width(s, style.text).ceil() as i32;
+            let (head, tail, centre, right) = (width(&item.head), width(&item.tail), width(&centre), width("12 / 340"));
+            let needs = [
+                Some(Need { min: tail, full: head + tail }),
+                Some(Need { min: centre, full: centre }),
+                Some(Need { min: right, full: right }),
+            ];
+            let title_w = fit(needs, bar.w, style.gap)[0] - tail;
+            assert!(title_w >= t.mm(8.0), "[{}] {} px for the title beside {:?}", l10n.code(), title_w, item.tail);
+        }
+    }
+
     #[test]
     fn a_line_without_its_bar_draws_only_in_its_strip() {
         let layout = PageLayout { bottom: Bar::default(), ..PageLayout::default() };

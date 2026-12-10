@@ -7,6 +7,7 @@
 
 use crate::geom::{Point, Rect};
 use crate::gfx::{HAlign, Icon, TextStyle};
+use crate::i18n::L10n;
 use crate::platform::{KeyAction, RefreshMode};
 use crate::ui::gesture::{Direction, Gesture};
 use crate::ui::theme::{INK, INK_FILL, INK2, PAPER, Theme};
@@ -164,9 +165,9 @@ impl Pager {
 
     /// The outline around a tappable counter, sized for the widest label so it
     /// doesn't change size (and grow the refreshed area) as pages turn.
-    fn pill(&self, cx: &mut DrawCx, style: TextStyle, sep: &str) -> Rect {
+    fn pill(&self, cx: &mut DrawCx, style: TextStyle) -> Rect {
         let t = cx.theme;
-        let widest = format!("{} {sep} {}", self.pages, self.pages);
+        let widest = self.counter_text(self.pages, self.pages.to_string(), cx.l10n);
         // The arrows' hit areas have room around their chevrons: the pill may use it.
         let room = if self.compact {
             let chevron = self.prev.size.unwrap_or(t.icon);
@@ -180,6 +181,21 @@ impl Pager {
         Rect::new(c.x - w / 2, c.y - h / 2, w, h)
     }
 
+    /// The counter: "2 / 6" compact, "2 of 6" otherwise, with "…" for the
+    /// total while pages are still being counted.
+    fn label(&self, l10n: L10n) -> String {
+        let total = if self.incomplete { "…".to_owned() } else { self.pages.to_string() };
+        self.counter_text(self.page + 1, total, l10n)
+    }
+
+    fn counter_text(&self, current: usize, total: String, l10n: L10n) -> String {
+        if self.compact {
+            format!("{current} / {total}")
+        } else {
+            l10n.fmt("pager-counter", &[("current", current.to_string().into()), ("total", total.into())])
+        }
+    }
+
     pub fn draw(&mut self, cx: &mut DrawCx) {
         self.sync();
         if !self.visible() {
@@ -187,12 +203,7 @@ impl Pager {
         }
         self.prev.draw(cx);
         self.next.draw(cx);
-        let label = match (self.compact, self.incomplete) {
-            (true, true) => format!("{} / …", self.page + 1),
-            (true, false) => format!("{} / {}", self.page + 1, self.pages),
-            (false, true) => format!("{} of …", self.page + 1),
-            (false, false) => format!("{} of {}", self.page + 1, self.pages),
-        };
+        let label = self.label(cx.l10n);
         let t = cx.theme;
         let (style, text_rect) = if self.compact {
             (t.body.gray(INK), Rect::new(self.counter.x, self.rect.y, self.counter.w, self.rect.h))
@@ -203,7 +214,7 @@ impl Pager {
             cx.line(&label, style, text_rect, HAlign::Center);
             return;
         }
-        let pill = self.pill(cx, style, if self.compact { "/" } else { "of" });
+        let pill = self.pill(cx, style);
         let radius = pill.h as f32 / 2.0;
         if self.counter_press.is_down() {
             cx.canvas.fill_rounded_rect(pill, radius, INK_FILL);
@@ -254,6 +265,13 @@ mod tests {
         assert!(canvas.gray_data().iter().all(|&px| px == PAPER));
         p.on_gesture(&Gesture::Down(mid));
         assert_eq!(p.on_gesture(&Gesture::Tap(mid)), None);
+        // The full counter is worded in the interface language.
+        p.compact = false;
+        p.set(0, 2);
+        let ru = crate::i18n::locale("ru");
+        assert_eq!((p.label(L10n::english()), p.label(ru)), ("1 of 2".to_owned(), "1 из 2".to_owned()));
+        p.incomplete = true;
+        assert_eq!((p.label(L10n::english()), p.label(ru)), ("1 of …".to_owned(), "1 из …".to_owned()));
     }
 
     #[test]

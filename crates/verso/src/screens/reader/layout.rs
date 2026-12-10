@@ -836,6 +836,33 @@ impl LayoutView {
     }
 }
 
+/// The slot picker on the bottom bar's centre: each item's name fits its
+/// row (the value after it may be cut short), for `screens/fit_tests.rs`.
+#[cfg(test)]
+pub(super) fn fit_samples(
+    t: &Theme,
+    screen: Rect,
+    text: &mut crate::gfx::TextRenderer,
+    l10n: L10n,
+) -> Vec<crate::ui::fit::Parts> {
+    use crate::ui::fit::Parts;
+    let toc = sample_toc();
+    let data = sample_data(&toc, l10n);
+    let mut view = LayoutView::new(t, screen, &PageLayout::default(), &Typography::default(), l10n);
+    let (_, _, centre) = view.slot_rects(t.dpi).into_iter().find(|s| (s.0, s.1) == (1, 1)).unwrap();
+    view.open_picker(1, 1, centre.center(), t, &data);
+    let menu = &view.picker.as_ref().unwrap().menu;
+    let names =
+        std::iter::once(l10n.t("layout-picker-nothing")).chain(BarItem::ALL.iter().map(|&i| bar_item_label(i, l10n)));
+    names
+        .enumerate()
+        .map(|(k, name)| {
+            let needed = text.width(&name, t.body).ceil() as i32;
+            Parts::new("Page layout picker item", menu.rect(), []).title(menu.text_rect(k, t), needed)
+        })
+        .collect()
+}
+
 fn line_index(line: ProgressLine) -> usize {
     LINES.iter().position(|&l| l == line).unwrap_or(0)
 }

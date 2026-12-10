@@ -157,7 +157,7 @@ fn turning_the_screen_keeps_home_library_page_open_book_and_settings() -> anyhow
     assert_eq!(after.settings.last(), Some(&SettingsScreen::Page(PageId::InterfaceFont)));
     assert!(!commands.try_iter().any(|c| matches!(c, Command::Open { .. } | Command::Layout { .. })));
     let reader = stack[0].take_reader().expect("the kept reader").reader;
-    assert_eq!(reader.kept_text(), (crate::i18n::locale("ru"), Some("Результаты".to_owned())));
+    assert_eq!(reader.kept_text(), (crate::i18n::locale("ru"), Some("Все".to_owned())));
     drop(stack);
     std::fs::remove_dir_all(root)?;
     Ok(())
