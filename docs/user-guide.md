@@ -68,7 +68,8 @@ asleep.
   - the library launcher: `/mnt/us/documents/Verso.sh`
 - **First launch:** a short setup walks you through Welcome, Library folders,
   tap zones, page layout, KOReader import (when KOReader is installed) and
-  gestures. Folders that hold books are found and ticked for you. Every choice
+  gestures. The language button at the top of Welcome changes the interface
+  language (see [Settings](#11-settings-sleep-screen-and-problem-reports)). Folders that hold books are found and ticked for you. Every choice
   is saved right away, and you can skip any step. To go through setup again,
   use **Settings → Help → Run setup again**.
 - **Uninstall:** if you want to keep your progress, highlights, notes and
@@ -813,6 +814,8 @@ On a phone or computer on the same Wi-Fi network, scan the **QR code** on the
 Kindle's screen to sign straight in, or open **`http://verso.local`** (or the
 IP address shown) in a browser and enter the **4-digit pairing code**.
 
+The page uses the same language as Verso's interface.
+
 Verso turns Wi-Fi on if needed; if it turned Wi-Fi on itself, it turns it off
 again afterwards (right away when Automatic Wi-Fi is off, or after 3 minutes
 when it's on). Transfer stops when you tap **Done**, when the Kindle sleeps,
@@ -1052,8 +1055,8 @@ tap Back to return to the results.
 Two pages are worth a note:
 
 - **Display** has orientation, full page refresh, [Sleep screen](#sleep-screen)
-  and **Interface**. Interface has the interface font, **Dark mode**, the
-  [Top Drawer](#top-drawer) tiles and the keyboard layouts. Text sheets never
+  and **Interface**. Interface has the interface font, **Language**, **Dark
+  mode**, the [Top Drawer](#top-drawer) tiles and the keyboard layouts. Text sheets never
   flash in dark mode, which has its own page, with an on/off switch and these settings:
   - **Preset:** *Fewer flashes*, *Balanced* (default) or *Less ghosting*. *Less
     ghosting* gives cleaner page updates, with more flicker, on screens that
@@ -1073,6 +1076,9 @@ Two pages are worth a note:
   Inter. If the font's file is gone, for example after you remove a font
   pack, Verso uses Inter and the row says so. It uses your font again when the
   file comes back. Thin fonts can be hard to read at small sizes on e-ink.
+- **Language** (in Display → Interface) sets the language of Verso's menus,
+  buttons and messages: English or Russian. The change applies at once, with
+  one full refresh. Text that isn't translated yet shows in English.
 - **Wi-Fi & transfer** has Wi-Fi, Automatic Wi-Fi, Wi-Fi transfer and the **SSH
   server**. The SSH server is Dropbear with `sftp-server`, on port 2222. It
   accepts only key logins, with the keys in
