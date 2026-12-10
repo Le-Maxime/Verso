@@ -784,27 +784,28 @@ pub(crate) mod tests {
             read(&path)
         };
         let fields = |m: Metadata| (m.series, m.series_index, m.author_sort);
+        let series_label = |m: &Metadata| crate::screens::format::series_label(m, crate::i18n::L10n::default());
         // calibre, with EPUB 2's file-as attribute on the first creator.
         let m = read_opf(
             r#"<dc:creator opf:file-as="Sanderson, Brandon">Brandon Sanderson</dc:creator><dc:creator opf:file-as="Other">Other</dc:creator><meta name="calibre:series" content="Mistborn"/><meta name="calibre:series_index" content="3.0"/>"#,
         )?;
-        assert_eq!(m.series_label().as_deref(), Some("Mistborn · Book 3"));
+        assert_eq!(series_label(&m).as_deref(), Some("Mistborn · Book 3"));
         assert_eq!(fields(m), ("Mistborn".into(), "3.0".into(), "Sanderson, Brandon".into()));
         // EPUB 3 refinements: a set is skipped, the series is found by its id,
         // and file-as refines the creator.
         let m = read_opf(
             r##"<dc:creator id="a">Ryan Cahill</dc:creator><meta refines="#a" property="file-as">Cahill, Ryan</meta><meta property="belongs-to-collection" id="set">Modern Library 100</meta><meta refines="#set" property="collection-type">set</meta><meta property="belongs-to-collection" id="c">The Bound and the Broken</meta><meta refines="#c" property="collection-type">series</meta><meta refines="#c" property="group-position">1.5</meta>"##,
         )?;
-        assert_eq!(m.series_label().as_deref(), Some("The Bound and the Broken · Book 1.5"));
+        assert_eq!(series_label(&m).as_deref(), Some("The Bound and the Broken · Book 1.5"));
         assert_eq!(fields(m), ("The Bound and the Broken".into(), "1.5".into(), "Cahill, Ryan".into()));
         // A set (even with a group-position) and an untyped collection without
         // a group-position are ignored; no number leaves just the name.
         let m = read_opf(
             r##"<meta property="belongs-to-collection" id="set">Modern Library 100</meta><meta refines="#set" property="collection-type">set</meta><meta refines="#set" property="group-position">42</meta>"##,
         )?;
-        assert_eq!((m.series_label(), fields(m)), (None, Default::default()));
+        assert_eq!((series_label(&m), fields(m)), (None, Default::default()));
         let m = read_opf(r#"<meta property="belongs-to-collection" id="u">Anthology</meta>"#)?;
-        assert_eq!((m.series_label(), fields(m)), (None, Default::default()));
+        assert_eq!((series_label(&m), fields(m)), (None, Default::default()));
         // Case-insensitive `Series` collection-type, absent collection-type
         // with a non-empty group-position, and whitespace around refines/id/property.
         let m = read_opf(
@@ -820,7 +821,7 @@ pub(crate) mod tests {
         )?;
         assert_eq!(fields(m), ("Earthsea".into(), "1".into(), "Le Guin, Ursula K.".into()));
         let m = read_opf(r#"<meta name="calibre:series" content="Dune"/>"#)?;
-        assert_eq!(m.series_label().as_deref(), Some("Dune"));
+        assert_eq!(series_label(&m).as_deref(), Some("Dune"));
         // Title sort names: the EPUB 3 refinement or EPUB 2 attribute on the
         // first title, before calibre's meta; none leaves it empty.
         let calibre = r#"<meta name="calibre:title_sort" content=" Hobbit,  The "/>"#;

@@ -59,28 +59,6 @@ pub fn resolve(tag: &str, detected: Option<&DetectedLanguage>) -> String {
     }
 }
 
-/// The book's language for Book details: `German (detected; tagged English)`
-/// when a reliable detection and the tag differ.
-#[cfg(test)]
-pub fn describe(tag: &str, detected: Option<&DetectedLanguage>) -> String {
-    let tag = tag.trim();
-    let tagged = normalize_language(tag);
-    let tag_name = if crate::dictionary::languages::language_name(&tagged) == tagged {
-        tag.to_owned()
-    } else {
-        crate::dictionary::languages::language_name(&tagged).to_owned()
-    };
-    match detected.and_then(DetectedLanguage::trusted) {
-        Some(code) if code == tagged => tag_name,
-        Some(code) => {
-            let name = crate::dictionary::languages::language_name(code);
-            if tag.is_empty() { format!("{name} (detected)") } else { format!("{name} (detected; tagged {tag_name})") }
-        }
-        None if tag.is_empty() => "Unknown".into(),
-        None => tag_name,
-    }
-}
-
 /// True when the book has no result from the current detector.
 pub fn needs_detection(detected: Option<&DetectedLanguage>) -> bool {
     detected.is_none_or(|d| !d.current())
@@ -523,23 +501,6 @@ pub(crate) mod tests {
         assert!(!needs_detection(Some(&detected("de", false, DETECTOR_VERSION))));
         // Short or mixed text is not reliable.
         assert!(!detect("Hallo").reliable);
-    }
-
-    #[test]
-    fn book_details_show_the_detected_and_tagged_language() {
-        let german = DetectedLanguage { code: "de".into(), reliable: true, version: DETECTOR_VERSION };
-        let unsure = DetectedLanguage { reliable: false, ..german.clone() };
-        for (tag, detected, expected) in [
-            ("en", Some(&german), "German (detected; tagged English)"),
-            ("", Some(&german), "German (detected)"),
-            ("de-DE", Some(&german), "German"),
-            ("en", Some(&unsure), "English"),
-            ("x-klingon", Some(&german), "German (detected; tagged x-klingon)"),
-            ("x-klingon", None, "x-klingon"),
-            ("", None, "Unknown"),
-        ] {
-            assert_eq!(describe(tag, detected), expected, "{tag} {detected:?}");
-        }
     }
 
     #[test]

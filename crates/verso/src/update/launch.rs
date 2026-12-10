@@ -106,23 +106,6 @@ pub fn can_install() -> bool {
     launcher::protocol() >= 1
 }
 
-/// Why the launcher went back, in plain words for the rollback sheet.
-/// None when the person asked.
-#[cfg(test)]
-pub fn rollback_reason(reason: &Reason) -> Option<String> {
-    Some(match reason {
-        Reason::Requested => return None,
-        Reason::Exit(code) => format!("It stopped with error {code} while starting."),
-        // An abort: a Rust panic, or a failed check in a library.
-        Reason::Signal(6) => "It stopped on an internal error while starting.".into(),
-        Reason::Signal(signal) => format!("It crashed while starting (signal {signal})."),
-        Reason::Hang => "It didn’t open within two minutes.".into(),
-        Reason::Interrupted => "It was interrupted twice while starting, for example by a restart.".into(),
-        Reason::Install => "Its files couldn’t be put in place.".into(),
-        Reason::Other(other) => format!("The launcher gave the reason “{other}”."),
-    })
-}
-
 /// The log lines worth showing from a failed start: from the panic message
 /// if there is one, else the last `max` lines, without their timestamps.
 pub fn rollback_details(log: &[String], max: usize) -> Vec<String> {

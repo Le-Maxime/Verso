@@ -40,9 +40,6 @@ impl LocalTime {
     }
 }
 
-#[cfg(test)]
-const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-
 /// A moment in local time, for saying when something happened.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LocalDateTime {
@@ -87,23 +84,6 @@ impl LocalDateTime {
     pub fn days(self) -> i64 {
         days_from_civil(self.year, self.month, self.day)
     }
-    /// When `self` was, seen from `now`: `today at 14:02`, `yesterday at
-    /// 9:05`, `on 3 Nov` or `on 3 Nov 2025`.
-    #[cfg(test)]
-    pub fn since(self, now: Self) -> String {
-        let time = self.time.h24();
-        match now.days() - self.days() {
-            0 => format!("today at {time}"),
-            1 => format!("yesterday at {time}"),
-            _ if self.year == now.year => format!("on {} {}", self.day, MONTHS[usize::from(self.month - 1)]),
-            _ => format!("on {} {} {}", self.day, MONTHS[usize::from(self.month - 1)], self.year),
-        }
-    }
-    /// The calendar date: `23 Nov 2026`.
-    #[cfg(test)]
-    pub fn date(self) -> String {
-        format!("{} {} {}", self.day, MONTHS[usize::from(self.month - 1)], self.year)
-    }
     /// The start of a KOReader date, `2026-11-23`, in the local time zone:
     /// Unix seconds at local midnight. None for anything else, including
     /// dates that don't exist.
@@ -137,19 +117,6 @@ impl LocalDateTime {
             // mktime rolls 31 Feb over to March: not a real date.
             let same = tm.tm_year == year - 1900 && tm.tm_mon == month - 1 && tm.tm_mday == day;
             (same && t >= 0).then_some(t as u64)
-        }
-    }
-    /// How long ago `self` was, in days, seen from `now`: `today`,
-    /// `yesterday`, `3 days ago`, and after a week the date: `3 Nov` or
-    /// `3 Nov 2025`.
-    #[cfg(test)]
-    pub fn ago(self, now: Self) -> String {
-        match now.days() - self.days() {
-            0 => "today".into(),
-            1 => "yesterday".into(),
-            days @ 2..=7 => format!("{days} days ago"),
-            _ if self.year == now.year => format!("{} {}", self.day, MONTHS[usize::from(self.month - 1)]),
-            _ => format!("{} {} {}", self.day, MONTHS[usize::from(self.month - 1)], self.year),
         }
     }
 }
@@ -323,7 +290,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn says_when_relative_to_now() {
+    fn counts_days_and_reads_local_dates() {
         let at = |year, month, day, hour, minute| LocalDateTime {
             year,
             month,
@@ -331,14 +298,6 @@ mod tests {
             time: LocalTime { hour, minute },
             second: 0,
         };
-        let now = at(2026, 3, 1, 10, 0);
-        assert_eq!(at(2026, 3, 1, 9, 5).since(now), "today at 09:05");
-        assert_eq!(at(2026, 2, 28, 23, 59).since(now), "yesterday at 23:59");
-        assert_eq!(at(2026, 2, 27, 8, 0).since(now), "on 27 Feb");
-        assert_eq!(at(2025, 12, 31, 8, 0).since(at(2026, 1, 1, 0, 1)), "yesterday at 08:00");
-        assert_eq!(at(2025, 11, 3, 8, 0).since(now), "on 3 Nov 2025");
-        // A time ahead of the clock (it was set back) shows its date.
-        assert_eq!(at(2026, 3, 4, 8, 0).since(now), "on 4 Mar");
         assert_eq!(at(1970, 1, 1, 0, 0).days(), 0);
         assert_eq!(at(2000, 3, 1, 0, 0).days(), 11_017);
         for days in [-1, 0, 59, 11_016, 11_017, 20_000, 2_932_896] {
@@ -346,14 +305,6 @@ mod tests {
             assert_eq!(days_from_civil(year, month, day), days);
         }
         assert_eq!(civil_from_days(11_016), (2000, 2, 29));
-        // In days, for KOReader's last save.
-        assert_eq!(at(2026, 3, 1, 0, 1).ago(now), "today");
-        assert_eq!(at(2026, 2, 28, 23, 59).ago(now), "yesterday");
-        assert_eq!(at(2026, 2, 26, 8, 0).ago(now), "3 days ago");
-        assert_eq!(at(2026, 2, 22, 8, 0).ago(now), "7 days ago");
-        assert_eq!(at(2026, 2, 21, 8, 0).ago(now), "21 Feb");
-        assert_eq!(at(2025, 11, 3, 8, 0).ago(now), "3 Nov 2025");
-        assert_eq!(at(2026, 3, 4, 8, 0).ago(now), "4 Mar", "ahead of the clock");
         // KOReader's dates, as local midnight.
         let midnight = LocalDateTime::midnight("2026-11-23").unwrap();
         assert_eq!(LocalDateTime::at(midnight), Some(at(2026, 11, 23, 0, 0)));

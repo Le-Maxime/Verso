@@ -175,7 +175,9 @@ fn in_automatic_mode_a_lookup_waits_for_wifi_and_an_open_tab_holds_it() {
     assert_eq!(receive(&worker).result, Ok(Answer::Found(Found::Hits(Vec::new()))));
     assert!(!keeper.held(), "the request lets go once answered");
     // An online tab holds Wi-Fi while it shows.
-    let tabs = |tab| Tabs::new(tab, &service, Waker::new(|| {}), Languages::for_test(None, None));
+    let tabs = |tab| {
+        Tabs::new(tab, &service, Waker::new(|| {}), Languages::for_test(None, None), crate::i18n::L10n::default())
+    };
     let mut card = tabs(Tab::Dictionary);
     assert!(!keeper.held());
     card.show(Tab::Translate);
@@ -192,7 +194,6 @@ fn in_automatic_mode_a_lookup_waits_for_wifi_and_an_open_tab_holds_it() {
     worker.request(lookup("fox"));
     let error = receive(&worker).result.unwrap_err();
     assert_eq!((error.clone(), error.retryable()), (Error::NoConnection, true));
-    assert_eq!(error.title("Wikipedia"), "Couldn’t connect to Wi-Fi");
     assert_eq!(server.paths().len(), 1);
 }
 
@@ -365,23 +366,22 @@ fn failures_keep_their_reason() {
 }
 
 #[test]
-fn errors_say_what_to_do() {
+fn errors_say_whether_to_retry() {
     use FetchError as F;
-    for (error, title, retry) in [
-        (Error::WifiOff, "Wi-Fi is off", true),
-        (Error::Connecting, "Wi-Fi is still connecting", true),
-        (Error::Fetch(F::Tls("expired".into())), "Couldn’t make a secure connection", true),
-        (Error::Fetch(F::Timeout), "Wikipedia took too long to answer", true),
-        (Error::Fetch(F::Unreachable("dns".into())), "Couldn’t reach Wikipedia", true),
-        (Error::Fetch(F::Status(429)), "Wikipedia is busy", true),
-        (Error::Fetch(F::Status(503)), "Wikipedia had a problem", true),
-        (Error::Fetch(F::TooLarge(1)), "Wikipedia had a problem", false),
-        (Error::Unauthorized, "Wikipedia rejected the API key", false),
-        (Error::QuotaExceeded, "Wikipedia quota exceeded", false),
-        (Error::TextTooLong, "Too long to translate", false),
+    for (error, retry) in [
+        (Error::WifiOff, true),
+        (Error::Connecting, true),
+        (Error::Fetch(F::Tls("expired".into())), true),
+        (Error::Fetch(F::Timeout), true),
+        (Error::Fetch(F::Unreachable("dns".into())), true),
+        (Error::Fetch(F::Status(429)), true),
+        (Error::Fetch(F::Status(503)), true),
+        (Error::Fetch(F::TooLarge(1)), false),
+        (Error::Unauthorized, false),
+        (Error::QuotaExceeded, false),
+        (Error::TextTooLong, false),
     ] {
-        assert_eq!((error.title("Wikipedia").as_str(), error.retryable()), (title, retry), "{error:?}");
-        assert!(!error.plain().is_empty());
+        assert_eq!(error.retryable(), retry, "{error:?}");
     }
     // Addresses hold what was looked up.
     for error in [F::Insecure("http://x/?q=secret".into()), F::Other("bad uri: secret".into())] {

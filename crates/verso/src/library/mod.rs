@@ -94,20 +94,6 @@ pub struct Metadata {
 impl Metadata {
     /// Bumped when `read_metadata` learns a field or changes parsing.
     pub const VERSION: u32 = 6;
-
-    /// `Mistborn · Book 3`, `Mistborn` without a number, `None` without a series.
-    #[cfg(test)]
-    pub fn series_label(&self) -> Option<String> {
-        if self.series.is_empty() {
-            return None;
-        }
-        let number = series_number(&self.series_index);
-        Some(if number.is_empty() {
-            self.series.clone()
-        } else {
-            format!("{} · Book {number}", crate::gfx::isolate_bidi(&self.series))
-        })
-    }
 }
 
 /// One author of a book.
@@ -911,17 +897,5 @@ mod identity_tests {
         assert!(read_metadata(&fixtures.join("markdown-cover.png")).is_err());
         assert!(read_synopsis(&fixtures.join("markdown-cover.png")).is_err());
         Ok(())
-    }
-
-    #[test]
-    fn series_label_isolates_rtl_series() {
-        let m = |series: &str, index: &str| Metadata {
-            series: series.into(),
-            series_index: index.into(),
-            ..Default::default()
-        };
-        assert_eq!(m("Mistborn", "3").series_label().as_deref(), Some("Mistborn · Book 3"));
-        assert_eq!(m("الثلاثية", "").series_label().as_deref(), Some("الثلاثية"));
-        assert_eq!(m("الثلاثية", "1").series_label().as_deref(), Some("\u{2068}الثلاثية\u{2069} · Book 1"));
     }
 }

@@ -413,7 +413,9 @@ and Verso exits with `EXIT_RESTART` (87) for the launcher to relaunch cleanly.
 - **One interface language:** screens take `Store::l10n()` when built and
   never re-sync it; `DrawCx` and `EventCx` carry `App`'s same handle. A
   change (`Action::Language`) is applied only in `App::prepare_rebuild`,
-  which rebuilds every screen, as for the interface font.
+  which rebuilds every screen, as for the interface font. Only `en.ftl` must
+  be complete: other locales may lag and fall back to English per message.
+  Decimals reach Fluent as text from `format::decimal` (Fluent prints a dot).
 - **No `Store` self-cycles:** worker clones strip `dictionary_service` and
   `library_worker` handles (`Store::dictionary_context`, `Store::library_worker`).
 - **Sort keys are built once** per index or sort change (`library::sort::Keys`;

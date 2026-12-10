@@ -19,7 +19,7 @@ pub(in crate::screens) fn fit_samples(t: &Theme, screen: Rect, l10n: L10n) -> Ve
             (Tab::Dictionary, true),
             (Tab::Wikipedia, true),
         ] {
-            let tabs = Tabs::offline(tab).with_l10n(l10n);
+            let tabs = Tabs::offline_in(tab, l10n);
             let mut l =
                 Lookup::in_context("word", None, worker.clone(), t, screen, Some(word), Default::default(), tabs, l10n);
             worker.cancel();
@@ -60,7 +60,7 @@ pub(in crate::screens) fn fit_samples(t: &Theme, screen: Rect, l10n: L10n) -> Ve
                     screen,
                     Some(word),
                     Default::default(),
-                    Tabs::offline(tab).with_l10n(l10n),
+                    Tabs::offline_in(tab, l10n),
                     l10n,
                 )
                 .with_forms_offer(Some(forms_pack()), t);

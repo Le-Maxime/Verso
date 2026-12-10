@@ -113,7 +113,10 @@ mod tests {
             (cbt.title.as_str(), cbt.authors.as_str(), cbt.language.as_str()),
             ("Harbour Lights 3", "Ana Writer", "")
         );
-        assert_eq!(cbt.series_label().as_deref(), Some("Harbour Lights · Book 3"));
+        assert_eq!(
+            crate::screens::format::series_label(&cbt, crate::i18n::L10n::default()).as_deref(),
+            Some("Harbour Lights · Book 3")
+        );
         // No ComicInfo.xml: the file name.
         let plain = read(&fixture("webp.cbz"))?;
         assert_eq!((plain.title.as_str(), plain.authors.as_str(), plain.cover.as_deref()), ("webp", "", Some(COVER)));

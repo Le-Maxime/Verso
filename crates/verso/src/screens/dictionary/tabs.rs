@@ -7,7 +7,6 @@ use crate::{
     geom::Rect,
     gfx::StyledBlock,
     i18n::L10n,
-    net::FetchError,
     online::{Error, QUERY_LIMIT, Service, Worker, translate::Provider, wikipedia::Edition},
     platform::{Waker, wifi::Hold},
     ui::{
@@ -17,7 +16,6 @@ use crate::{
         widgets::Segmented,
     },
 };
-use std::borrow::Cow;
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -112,7 +110,6 @@ impl Replies {
 pub struct Tabs {
     current: Tab,
     bar: Segmented,
-    l10n: L10n,
     languages: Languages,
     service: Arc<Service>,
     wikipedia: Worker,
@@ -132,12 +129,10 @@ impl Tabs {
         Segmented::texts(&[&dict, &wiki, &trans], current.index())
     }
 
-    pub fn new(current: Tab, service: &Arc<Service>, waker: Waker, languages: Languages) -> Self {
-        let l10n = L10n::default();
+    pub fn new(current: Tab, service: &Arc<Service>, waker: Waker, languages: Languages, l10n: L10n) -> Self {
         let mut tabs = Self {
             current,
             bar: Self::make_bar(current, l10n),
-            l10n,
             languages,
             service: service.clone(),
             wikipedia: Worker::new(service.clone(), waker.clone()),
@@ -148,12 +143,6 @@ impl Tabs {
         };
         tabs.hold_wifi();
         tabs
-    }
-
-    pub fn with_l10n(mut self, l10n: L10n) -> Self {
-        self.l10n = l10n;
-        self.bar = Self::make_bar(self.current, l10n);
-        self
     }
 
     /// Holds Wi-Fi while an online tab shows, so it's on for the request and
@@ -397,12 +386,17 @@ impl Tabs {
         self.languages = languages;
     }
 
-    /// Tabs with Wi-Fi off.
+    /// Tabs with Wi-Fi off, in English.
     pub fn offline(current: Tab) -> Self {
+        Self::offline_in(current, L10n::default())
+    }
+
+    /// Tabs with Wi-Fi off, in `l10n`.
+    pub fn offline_in(current: Tab, l10n: L10n) -> Self {
         use crate::platform::wifi::Link;
         let service =
             Service::for_test("http://127.0.0.1:9", std::time::Duration::from_secs(1), Box::new(|| Ok(Link::Off)));
-        Self::new(current, &service, Waker::new(|| {}), Languages::for_test(None, None))
+        Self::new(current, &service, Waker::new(|| {}), Languages::for_test(None, None), l10n)
     }
 }
 
@@ -411,57 +405,7 @@ pub fn message(title: &str, text: &str, t: &Theme) -> Vec<StyledBlock> {
 }
 
 pub(super) fn error_message(error: &Error, service: &str, t: &Theme, l10n: L10n) -> Vec<StyledBlock> {
-    let title = error_title(error, service, l10n);
-    let plain = error_plain(error, l10n);
+    let title = crate::screens::format::online_error_title(error, service, l10n);
+    let plain = crate::screens::format::online_error_plain(error, l10n);
     message(&title, &plain, t)
-}
-
-fn error_title(error: &Error, service: &str, l10n: L10n) -> Cow<'static, str> {
-    use FetchError as F;
-    match error {
-        Error::WifiOff => l10n.t("online-err-title-wifi-off"),
-        Error::Connecting => l10n.t("online-err-title-connecting"),
-        Error::NoConnection => l10n.t("online-err-title-no-connection"),
-        Error::Fetch(F::Tls(_)) => l10n.t("online-err-title-tls"),
-        Error::Fetch(F::Timeout) => l10n.fmt("online-err-title-timeout", &[("service", service.into())]).into(),
-        Error::Fetch(F::Unreachable(_)) => {
-            l10n.fmt("online-err-title-unreachable", &[("service", service.into())]).into()
-        }
-        Error::Fetch(F::Status(429)) => l10n.fmt("online-err-title-busy", &[("service", service.into())]).into(),
-        Error::Unauthorized => l10n.fmt("online-err-title-unauthorized", &[("service", service.into())]).into(),
-        Error::QuotaExceeded => l10n.fmt("online-err-title-quota", &[("service", service.into())]).into(),
-        Error::NoArticle => l10n.t("online-err-title-no-article"),
-        Error::QueryTooLong => l10n.t("online-err-title-query-too-long"),
-        Error::TextTooLong => l10n.t("online-err-title-text-too-long"),
-        Error::SameLanguage => l10n.t("online-err-title-same-language"),
-        Error::Language(_) => l10n.fmt("online-err-title-language", &[("service", service.into())]).into(),
-        Error::Fetch(_) | Error::Refused(_) | Error::Unreadable | Error::Obsolete => {
-            l10n.fmt("online-err-title-problem", &[("service", service.into())]).into()
-        }
-    }
-}
-
-fn error_plain(error: &Error, l10n: L10n) -> Cow<'static, str> {
-    use FetchError as F;
-    match error {
-        Error::WifiOff => l10n.fmt("online-err-wifi-off", &[("device", crate::platform::device_name().into())]).into(),
-        Error::Connecting => l10n.t("online-err-connecting"),
-        Error::NoConnection => l10n.t("online-err-no-connection"),
-        Error::Fetch(F::Tls(_)) => {
-            l10n.fmt("online-err-tls", &[("device", crate::platform::device_name().into())]).into()
-        }
-        Error::Fetch(F::Timeout) => l10n.t("online-err-timeout"),
-        Error::Fetch(F::Unreachable(_)) => l10n.t("online-err-unreachable"),
-        Error::Fetch(F::Status(429)) => l10n.t("online-err-busy"),
-        Error::Unauthorized => l10n.t("online-err-unauthorized"),
-        Error::QuotaExceeded => l10n.t("online-err-quota"),
-        Error::Fetch(F::Status(code)) => l10n.fmt("online-err-status", &[("code", (*code).into())]).into(),
-        Error::Fetch(F::TooLarge(_)) => l10n.t("online-err-too-large"),
-        Error::Refused(code) => l10n.fmt("online-err-refused", &[("code", code.as_str().into())]).into(),
-        Error::Fetch(_) | Error::Unreadable | Error::Obsolete => l10n.t("online-err-unreadable"),
-        Error::NoArticle => l10n.t("online-err-no-article"),
-        Error::QueryTooLong => l10n.t("online-err-query-too-long"),
-        Error::TextTooLong => l10n.t("online-err-text-too-long"),
-        Error::SameLanguage | Error::Language(_) => l10n.t("online-err-choose-another-language"),
-    }
 }

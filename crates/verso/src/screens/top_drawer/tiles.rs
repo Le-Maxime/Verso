@@ -53,29 +53,6 @@ impl Tile {
         Tile::Settings,
     ];
 
-    /// Its name in the Top Drawer editor (fixed canonical English for tests).
-    #[cfg(test)]
-    pub fn name(self) -> &'static str {
-        match self {
-            Tile::Wifi => "Wi-Fi",
-            Tile::Bluetooth => "Bluetooth",
-            Tile::Ssh => "SSH",
-            Tile::DarkMode => "Dark mode",
-            Tile::Orientation => "Orientation",
-            Tile::Refresh => "Refresh",
-            Tile::Transfer => "Wi-Fi transfer",
-            Tile::Settings => "Settings",
-            Tile::Sleep => "Sleep",
-            Tile::Exit => "Exit",
-            Tile::Report => "Report",
-            Tile::PageAnimation => "Page turn animation",
-            Tile::SwapPageButtons => "Swap page buttons",
-            Tile::Sync => "Progress sync",
-            Tile::Screenshot => "Screenshot",
-            Tile::About => "About",
-        }
-    }
-
     /// Its localized name in the Top Drawer editor.
     pub fn label(self, l10n: L10n) -> Cow<'static, str> {
         match self {

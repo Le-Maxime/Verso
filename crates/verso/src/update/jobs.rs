@@ -76,7 +76,7 @@ impl Updates {
         };
         match &result {
             Ok(staged) => log::info!("{job:?}: staged {} in {:?}", staged.version, started.elapsed()),
-            Err(e) => log::warn!("{job:?}: stopped after {:?}: {} ({e:?})", started.elapsed(), e.plain()),
+            Err(e) => log::warn!("{job:?}: stopped after {:?}: {e:?}", started.elapsed()),
         }
         let mut inner = self.inner.lock_unpoisoned();
         inner.download = Some(match result {

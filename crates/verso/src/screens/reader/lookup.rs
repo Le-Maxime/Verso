@@ -62,7 +62,7 @@ impl Reader {
         let state = self.store.book(&self.id);
         let selection = self.dictionary_selection(&state);
         let languages = self.online_languages(&state, &settings);
-        let tabs = Tabs::new(tab, self.store.online(), self.worker.waker(), languages).with_l10n(cx.l10n);
+        let tabs = Tabs::new(tab, self.store.online(), self.worker.waker(), languages, cx.l10n);
         let offer = self.store.updates().offer("wordforms-ru");
         // A long-pressed word (not a drag) comes with the units around it.
         let context = self.selection.selected.as_ref().and_then(|s| s.context.as_ref()).map(Into::into);

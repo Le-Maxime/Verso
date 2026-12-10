@@ -322,50 +322,70 @@ mod tests {
         });
     }
 
-    #[test]
-    fn all_locale_files_match_english_keys_and_variables() {
-        let en = L10n::english();
-        let mut en_msgs: HashMap<String, HashSet<String>> = HashMap::new();
-        for &(code, src) in RAW_LOCALES {
-            let res = FluentResource::try_new(src.to_owned())
-                .unwrap_or_else(|(_, errs)| panic!("{code}.ftl parse errors: {errs:?}"));
-            let mut vars_by_key: HashMap<String, HashSet<String>> = HashMap::new();
-            for entry in res.entries() {
-                match entry {
-                    ast::Entry::Junk { content } => panic!("{code}.ftl contains invalid FTL junk: {content:?}"),
-                    ast::Entry::Message(m) => {
-                        let pattern = m
-                            .value
-                            .as_ref()
-                            .unwrap_or_else(|| panic!("{code}.ftl message {:?} has no value", m.id.name));
-                        let mut vars = HashSet::new();
-                        collect_vars(pattern, &mut vars);
-                        let owned_vars: HashSet<String> = vars.into_iter().map(str::to_owned).collect();
-                        assert!(
-                            vars_by_key.insert(m.id.name.to_owned(), owned_vars).is_none(),
-                            "{code}.ftl defines duplicate key {:?}",
-                            m.id.name
-                        );
-                    }
-                    _ => {}
-                }
-            }
-            assert!(vars_by_key.contains_key("locale-name"), "{code}.ftl must define locale-name");
-            if code == en.code() {
-                en_msgs = vars_by_key;
-            } else {
-                for (key, vars) in &vars_by_key {
-                    let en_vars = en_msgs
-                        .get(key)
-                        .unwrap_or_else(|| panic!("{code}.ftl defines unknown key {key:?} not in en.ftl"));
-                    assert_eq!(
-                        vars, en_vars,
-                        "{code}.ftl variable mismatch for {key:?}: got {vars:?}, expected {en_vars:?}"
+    /// Each message's variables in one `.ftl` file, failing on junk and on
+    /// a key defined twice.
+    fn messages(code: &str, src: &str) -> HashMap<String, HashSet<String>> {
+        let res = FluentResource::try_new(src.to_owned())
+            .unwrap_or_else(|(_, errs)| panic!("{code}.ftl parse errors: {errs:?}"));
+        let mut out = HashMap::new();
+        for entry in res.entries() {
+            match entry {
+                ast::Entry::Junk { content } => panic!("{code}.ftl contains invalid FTL junk: {content:?}"),
+                ast::Entry::Message(m) => {
+                    let pattern =
+                        m.value.as_ref().unwrap_or_else(|| panic!("{code}.ftl message {:?} has no value", m.id.name));
+                    let mut vars = HashSet::new();
+                    collect_vars(pattern, &mut vars);
+                    let vars = vars.into_iter().map(str::to_owned).collect();
+                    assert!(
+                        out.insert(m.id.name.to_owned(), vars).is_none(),
+                        "{code}.ftl defines {:?} twice",
+                        m.id.name
                     );
                 }
-                for key in en_msgs.keys() {
-                    assert!(vars_by_key.contains_key(key), "{code}.ftl is missing key {key:?}");
-                }
+                _ => {}
+            }
+        }
+        out
+    }
+
+    fn english_messages() -> HashMap<String, HashSet<String>> {
+        let (code, src) = RAW_LOCALES.iter().find(|(code, _)| *code == DEFAULT_CODE).expect("en.ftl");
+        messages(code, src)
+    }
+
+    /// Only English is kept up with the code: a translation may lack
+    /// messages (they fall back to English one by one), but what it has must
+    /// still be in English and use only the variables English passes.
+    #[test]
+    fn every_locale_parses_and_matches_english() {
+        let en = english_messages();
+        for &(code, src) in RAW_LOCALES {
+            let msgs = messages(code, src);
+            assert!(msgs.contains_key("locale-name"), "{code}.ftl must define locale-name");
+            for (key, vars) in &msgs {
+                let en_vars = en
+                    .get(key)
+                    .unwrap_or_else(|| panic!("{code}.ftl has {key:?}, which en.ftl no longer has: delete it"));
+                let unknown: Vec<_> = vars.difference(en_vars).collect();
+                assert!(unknown.is_empty(), "{code}.ftl {key:?} uses {unknown:?}, which English doesn't pass");
+            }
+        }
+    }
+
+    /// The translations' missing messages, to hand to translators. Never
+    /// fails: `cargo test -p verso missing_translations -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "a report, not a check"]
+    fn missing_translations() {
+        let en = english_messages();
+        for &(code, src) in RAW_LOCALES.iter().filter(|(code, _)| *code != DEFAULT_CODE) {
+            let msgs = messages(code, src);
+            let mut missing: Vec<_> = en.keys().filter(|k| !msgs.contains_key(*k)).collect();
+            missing.sort();
+            println!("{code}.ftl: {} of {} messages missing", missing.len(), en.len());
+            for key in missing {
+                println!("  {key}");
             }
         }
     }
@@ -437,7 +457,7 @@ mod tests {
     }
 
     #[test]
-    fn source_literal_keys_exist_in_all_locales() {
+    fn source_literal_keys_exist_in_english() {
         let src_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let mut files = Vec::new();
         collect_rs_files(&src_dir, &mut files);
@@ -450,24 +470,8 @@ mod tests {
         }
         assert!(!referenced.is_empty(), "expected literal L10n calls in src/");
 
-        let mut locale_keys: HashMap<&str, HashSet<String>> = HashMap::new();
-        for &(code, src) in RAW_LOCALES {
-            let res = FluentResource::try_new(src.to_owned())
-                .unwrap_or_else(|(_, errs)| panic!("{code}.ftl parse errors: {errs:?}"));
-            let keys = res
-                .entries()
-                .filter_map(|e| match e {
-                    ast::Entry::Message(m) => Some(m.id.name.to_owned()),
-                    _ => None,
-                })
-                .collect();
-            locale_keys.insert(code, keys);
-        }
-
-        for code in ["en", "ru"] {
-            let keys = locale_keys.get(code).unwrap_or_else(|| panic!("missing locale {code}.ftl"));
-            let missing: Vec<&str> = referenced.iter().map(String::as_str).filter(|k| !keys.contains(*k)).collect();
-            assert!(missing.is_empty(), "{code}.ftl is missing literal keys used in src/: {missing:?}");
-        }
+        let en = english_messages();
+        let missing: Vec<&str> = referenced.iter().map(String::as_str).filter(|k| !en.contains_key(*k)).collect();
+        assert!(missing.is_empty(), "en.ftl is missing literal keys used in src/: {missing:?}");
     }
 }

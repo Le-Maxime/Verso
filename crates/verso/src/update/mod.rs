@@ -31,8 +31,6 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use verso_update::check::{self, Module, ModuleRefusal, ModuleState, Offer, Outcome, Refusal, State};
-#[cfg(test)]
-use verso_update::launcher::Reason;
 use verso_update::launcher::{self, Rollback};
 use verso_update::stage::{AWAKE_MARKER, Staged};
 use verso_update::{INSTALLED_PATH, Installed, MAX_MANIFEST_BYTES, MAX_SIGNATURE_BYTES, Manifest, Version};
@@ -44,10 +42,7 @@ use download::{DownloadError, Pacer, Step};
 use whats_new::{Due, WhatsNew};
 
 use checking::fetch_release;
-#[cfg(test)]
-pub use launch::rollback_reason;
 pub use launch::{can_install, mark_started, mark_started_soon, rollback_details};
-pub use status::file_size;
 #[cfg(test)]
 use status::offered;
 
@@ -212,42 +207,6 @@ pub enum CheckError {
 }
 
 impl CheckError {
-    /// Said in Settings: what happened and, where it helps, what to do.
-    pub fn plain(&self) -> String {
-        use verso_update::Error as R;
-        let text = match self {
-            CheckError::WifiOff => "Wi-Fi is off. Turn it on to check.",
-            CheckError::NotConnected => "Wi-Fi hasn’t connected to a network yet.",
-            CheckError::NoConnection => "Couldn’t connect to Wi-Fi. Check that a saved network is in range.",
-            CheckError::Fetch(FetchError::Timeout) => "The update server took too long to answer.",
-            CheckError::Fetch(FetchError::Unreachable(_)) => "Couldn’t reach the update server. Is the network online?",
-            CheckError::Fetch(FetchError::Tls(_)) => {
-                return format!(
-                    "Couldn’t connect securely. Check the {}’s date and time.",
-                    crate::platform::device_name()
-                );
-            }
-            CheckError::Fetch(FetchError::Status(404)) => "No release was found on the update server.",
-            CheckError::Fetch(FetchError::Status(code)) => {
-                return format!("The update server had a problem (error {code}).");
-            }
-            CheckError::Fetch(FetchError::TooLarge(_)) => "The update server sent an unexpectedly large file.",
-            CheckError::Fetch(FetchError::Insecure(_)) => "The update address isn’t secure (HTTPS).",
-            CheckError::Fetch(FetchError::Other(_)) => "Couldn’t download the release information.",
-            CheckError::Release(R::NoKeys) => "This build has no release keys, so it can’t check.",
-            CheckError::Release(R::UnsupportedFormat(_)) | CheckError::Refused(Refusal::NeedsNewerApp { .. }) => {
-                "This release needs a newer Verso. Install it by hand."
-            }
-            CheckError::Release(R::Manifest(_)) => "The release information is damaged.",
-            CheckError::Release(_) => "The release isn’t signed by Verso, so it was ignored.",
-            CheckError::Refused(Refusal::Stale { .. }) => {
-                "The server offered an older release than before, so it was ignored."
-            }
-            CheckError::Unread => "Couldn’t read Verso’s update records. Try again in a minute.",
-        };
-        text.to_owned()
-    }
-
     /// What `state.json` remembers of it.
     pub fn failure(&self) -> CheckFailure {
         use verso_update::Error as R;

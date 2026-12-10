@@ -5,6 +5,8 @@
 ## Locale Metadata
 
 locale-name = English
+# Between the whole and the fractional part of a number: 6.1 MB.
+decimal-separator = .
 
 ## Common Actions & Switches
 

@@ -327,8 +327,8 @@ impl DrawerScreen {
     }
 
     #[cfg(test)]
-    fn shown_names(&self) -> Vec<&'static str> {
-        self.tiles.shown().iter().map(|t| t.name()).collect()
+    fn shown_names(&self) -> Vec<String> {
+        self.tiles.shown().iter().map(|t| t.label(L10n::default()).into_owned()).collect()
     }
 }
 
@@ -561,7 +561,7 @@ mod tests {
         let mut s = DrawerScreen::new(&t, PW, store.clone());
         draw(&mut s, &t, PW);
         assert_eq!(summary(&store), "6 tiles");
-        assert!(!s.shown_names().contains(&"Bluetooth") && !s.tiles.more().contains(&Tile::Bluetooth));
+        assert!(!s.shown_names().iter().any(|n| n == "Bluetooth") && !s.tiles.more().contains(&Tile::Bluetooth));
         assert!(!s.tiles.more().contains(&Tile::PageAnimation), "no animating display, no tile");
         assert!(!s.tiles.more().contains(&Tile::SwapPageButtons), "no page buttons, no tile");
         assert!(!s.tiles.more().contains(&Tile::Sync), "sync Off, no tile");

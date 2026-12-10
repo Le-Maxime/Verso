@@ -9,6 +9,7 @@ use std::borrow::Cow;
 use fluent_bundle::FluentValue;
 use verso_update::Error as ReleaseError;
 use verso_update::check::ModuleRefusal;
+use verso_update::launcher::Reason;
 
 use crate::annotations::{Color, Style};
 use crate::clock::LocalDateTime;
@@ -20,6 +21,7 @@ use crate::library::groups::{Browse, Group, ReadingStatus};
 use crate::library::language::DetectedLanguage;
 use crate::library::sort::Sort;
 use crate::net::FetchError;
+use crate::online::Error as OnlineError;
 use crate::online::translate::KeyError;
 use crate::page_layout::BarItem;
 use crate::platform::{NetError, ssh};
@@ -186,13 +188,24 @@ pub fn duration(seconds: f32, l10n: L10n) -> String {
     }
 }
 
+/// `value` with `places` decimals and the language's decimal separator
+/// (`6.1`, `6,1`). Fluent prints numbers with a dot whatever the language,
+/// so screens pass decimals to messages as text made here.
+pub fn decimal(value: f64, places: usize, l10n: L10n) -> String {
+    let text = format!("{value:.places$}");
+    match l10n.t("decimal-separator") {
+        sep if sep == "." => text,
+        sep => text.replace('.', &sep),
+    }
+}
+
 /// `6.1 MB`, never `0.0 MB`; `2.4 GB` from a gigabyte.
 pub fn file_size(bytes: u64, l10n: L10n) -> String {
     if bytes >= 1_000_000_000 {
-        let value = format!("{:.1}", bytes as f64 / 1e9);
+        let value = decimal(bytes as f64 / 1e9, 1, l10n);
         return l10n.fmt("size-gb", &[("value", value.into())]);
     }
-    let value = format!("{:.1}", (bytes as f64 / 1e6).max(0.1));
+    let value = decimal((bytes as f64 / 1e6).max(0.1), 1, l10n);
     l10n.fmt("size-mb", &[("value", value.into())])
 }
 
@@ -340,15 +353,16 @@ pub fn check_failure(failure: CheckFailure, l10n: L10n) -> String {
     l10n.t(key).into_owned()
 }
 
-/// Summary line shown under the version in Updates settings.
-pub fn update_status_note(status: &Status, now: Option<LocalDateTime>, l10n: L10n) -> String {
+/// Summary line shown under the version in Updates settings. `when` says
+/// when a Unix time was (`today at 14:02`, see [`since_unix`]).
+pub fn update_status_note(status: &Status, when: impl Fn(u64) -> String, l10n: L10n) -> String {
     if status.checking {
         return l10n.t("update-status-checking").into_owned();
     }
     if let Some(problem) = &status.problem {
         return check_error_plain(problem, l10n);
     }
-    let when = |at: u64| FluentValue::from(since_unix(at, now, l10n).unwrap_or_default());
+    let when = |at: u64| FluentValue::from(when(at));
     let s = &status.state;
     if let Some(error) = &s.error {
         let error = check_failure(CheckFailure::parse(error), l10n);
@@ -439,6 +453,73 @@ pub fn download_error_plain(error: &DownloadError, l10n: L10n) -> String {
         DownloadError::Damaged(_) => l10n.t("update-dl-err-damaged").into_owned(),
         DownloadError::Storage(_) => l10n.fmt("update-dl-err-storage", &[("device", device.into())]),
         DownloadError::Cancelled => l10n.t("update-dl-err-cancelled").into_owned(),
+    }
+}
+
+/// Why the launcher went back, for the rollback sheet; None when the person
+/// asked.
+pub fn rollback_reason(reason: &Reason, l10n: L10n) -> Option<String> {
+    Some(match reason {
+        Reason::Requested => return None,
+        Reason::Exit(code) => l10n.fmt("rollback-reason-exit", &[("code", (*code).into())]),
+        // An abort: a Rust panic, or a failed check in a library.
+        Reason::Signal(6) => l10n.t("rollback-reason-abort").into_owned(),
+        Reason::Signal(signal) => l10n.fmt("rollback-reason-signal", &[("signal", (*signal).into())]),
+        Reason::Hang => l10n.t("rollback-reason-hang").into_owned(),
+        Reason::Interrupted => l10n.t("rollback-reason-interrupted").into_owned(),
+        Reason::Install => l10n.t("rollback-reason-install").into_owned(),
+        Reason::Other(other) => l10n.fmt("rollback-reason-other", &[("reason", other.as_str().into())]),
+    })
+}
+
+/// A lookup card's heading for a failed online request; `service` is
+/// "Wikipedia", "Google Translate" or "DeepL".
+pub fn online_error_title(error: &OnlineError, service: &str, l10n: L10n) -> Cow<'static, str> {
+    use FetchError as F;
+    let service = || [("service", FluentValue::from(service))];
+    match error {
+        OnlineError::WifiOff => l10n.t("online-err-title-wifi-off"),
+        OnlineError::Connecting => l10n.t("online-err-title-connecting"),
+        OnlineError::NoConnection => l10n.t("online-err-title-no-connection"),
+        OnlineError::Fetch(F::Tls(_)) => l10n.t("online-err-title-tls"),
+        OnlineError::Fetch(F::Timeout) => l10n.fmt("online-err-title-timeout", &service()).into(),
+        OnlineError::Fetch(F::Unreachable(_)) => l10n.fmt("online-err-title-unreachable", &service()).into(),
+        OnlineError::Fetch(F::Status(429)) => l10n.fmt("online-err-title-busy", &service()).into(),
+        OnlineError::Unauthorized => l10n.fmt("online-err-title-unauthorized", &service()).into(),
+        OnlineError::QuotaExceeded => l10n.fmt("online-err-title-quota", &service()).into(),
+        OnlineError::NoArticle => l10n.t("online-err-title-no-article"),
+        OnlineError::QueryTooLong => l10n.t("online-err-title-query-too-long"),
+        OnlineError::TextTooLong => l10n.t("online-err-title-text-too-long"),
+        OnlineError::SameLanguage => l10n.t("online-err-title-same-language"),
+        OnlineError::Language(_) => l10n.fmt("online-err-title-language", &service()).into(),
+        OnlineError::Fetch(_) | OnlineError::Refused(_) | OnlineError::Unreadable | OnlineError::Obsolete => {
+            l10n.fmt("online-err-title-problem", &service()).into()
+        }
+    }
+}
+
+/// Under [`online_error_title`]: what to do about it.
+pub fn online_error_plain(error: &OnlineError, l10n: L10n) -> Cow<'static, str> {
+    use FetchError as F;
+    let device = || [("device", FluentValue::from(crate::platform::device_name()))];
+    match error {
+        OnlineError::WifiOff => l10n.fmt("online-err-wifi-off", &device()).into(),
+        OnlineError::Connecting => l10n.t("online-err-connecting"),
+        OnlineError::NoConnection => l10n.t("online-err-no-connection"),
+        OnlineError::Fetch(F::Tls(_)) => l10n.fmt("online-err-tls", &device()).into(),
+        OnlineError::Fetch(F::Timeout) => l10n.t("online-err-timeout"),
+        OnlineError::Fetch(F::Unreachable(_)) => l10n.t("online-err-unreachable"),
+        OnlineError::Fetch(F::Status(429)) => l10n.t("online-err-busy"),
+        OnlineError::Unauthorized => l10n.t("online-err-unauthorized"),
+        OnlineError::QuotaExceeded => l10n.t("online-err-quota"),
+        OnlineError::Fetch(F::Status(code)) => l10n.fmt("online-err-status", &[("code", (*code).into())]).into(),
+        OnlineError::Fetch(F::TooLarge(_)) => l10n.t("online-err-too-large"),
+        OnlineError::Refused(code) => l10n.fmt("online-err-refused", &[("code", code.as_str().into())]).into(),
+        OnlineError::Fetch(_) | OnlineError::Unreadable | OnlineError::Obsolete => l10n.t("online-err-unreadable"),
+        OnlineError::NoArticle => l10n.t("online-err-no-article"),
+        OnlineError::QueryTooLong => l10n.t("online-err-query-too-long"),
+        OnlineError::TextTooLong => l10n.t("online-err-text-too-long"),
+        OnlineError::SameLanguage | OnlineError::Language(_) => l10n.t("online-err-choose-another-language"),
     }
 }
 
@@ -533,3 +614,6 @@ pub fn ssh_unavailable(why: ssh::Unavailable, l10n: L10n) -> String {
     };
     l10n.fmt(key, &[("path", path.into())])
 }
+
+#[cfg(test)]
+mod tests;

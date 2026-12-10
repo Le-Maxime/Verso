@@ -400,17 +400,6 @@ impl AutoRotate {
         self != AutoRotate::Off
     }
 
-    /// Its name in Settings and the drawer (English fallback for domain/tests).
-    #[cfg(test)]
-    pub fn label(self) -> &'static str {
-        match self {
-            AutoRotate::Off => "Off",
-            AutoRotate::Portrait => "Portrait",
-            AutoRotate::Landscape => "Landscape",
-            AutoRotate::All => "All",
-        }
-    }
-
     /// Whether it follows a turn to `o`.
     pub fn allows(self, o: Orientation) -> bool {
         match self {

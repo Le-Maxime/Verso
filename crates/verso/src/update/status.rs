@@ -14,43 +14,6 @@ impl Status {
     pub fn update(&self) -> Option<&Offer> {
         self.state.update(&self.current)
     }
-
-    /// The line under the version in Settings. `when` says when a Unix
-    /// time was ("today at 14:02").
-    #[cfg(test)]
-    pub fn note(&self, when: impl Fn(u64) -> String) -> String {
-        if self.checking {
-            return "Checking…".into();
-        }
-        if let Some(problem) = &self.problem {
-            return problem.plain();
-        }
-        let s = &self.state;
-        if let Some(error) = &s.error {
-            let error = crate::screens::format::check_failure(CheckFailure::parse(error), crate::i18n::L10n::default());
-            let tried = s.attempted.map(|at| format!("Tried {}: ", when(at))).unwrap_or_default();
-            let checked = s.checked.map(|at| format!(" Last checked {}.", when(at))).unwrap_or_default();
-            return format!("{tried}{error}{checked}");
-        }
-        let checked = s.checked.map(|at| format!(" Checked {}.", when(at))).unwrap_or_default();
-        if let Some(offer) = s.available.as_ref().filter(|o| o.version > self.current) {
-            let skipped = if s.is_skipped(&offer.version) { " You skipped it." } else { "" };
-            return format!(
-                "Verso {} is available, a {} download.{skipped}{checked}",
-                offer.version,
-                file_size(offer.download)
-            );
-        }
-        if s.checked.is_some() { format!("Up to date.{checked}") } else { "Not checked yet.".into() }
-    }
-}
-
-/// `6.1 MB`, never `0.0 MB`; `2.4 GB` from a gigabyte.
-pub fn file_size(bytes: u64) -> String {
-    if bytes >= 1_000_000_000 {
-        return format!("{:.1} GB", bytes as f64 / 1e9);
-    }
-    format!("{:.1} MB", (bytes as f64 / 1e6).max(0.1))
 }
 
 impl Updates {

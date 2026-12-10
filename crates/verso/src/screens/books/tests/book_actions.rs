@@ -597,7 +597,7 @@ fn book_details_show_reading_stats_once_recorded() {
         ..Default::default()
     };
     let read = BookState { stats: Some(stats.clone()), ..speed.clone() };
-    let first = crate::clock::LocalDateTime::at(1_795_000_000).unwrap().date();
+    let first = crate::screens::format::date(crate::clock::LocalDateTime::at(1_795_000_000).unwrap(), l10n);
     let text = reading_stats(&read, l10n).unwrap();
     // The day it was recorded on, after travel to another zone.
     let recorded = crate::stats::BookStats { first_read_day: "2026-11-17".into(), ..stats };
@@ -625,7 +625,7 @@ fn status_text_names_new_progress_finished_and_rereading() {
     assert_eq!(status(&finished, l10n), "Finished", "no date for books marked before dates were kept");
     let rereading = BookState { rereading: true, ..finished.clone() };
     assert_eq!(status(&rereading, l10n), "Finished · re-reading 34%");
-    let at = crate::clock::LocalDateTime::at(1_795_000_000).unwrap().date();
+    let at = crate::screens::format::date(crate::clock::LocalDateTime::at(1_795_000_000).unwrap(), l10n);
     assert_eq!(
         status(&BookState { status_at: 1_795_000_000, ..rereading }, l10n),
         format!("Finished · {at} · re-reading 34%")

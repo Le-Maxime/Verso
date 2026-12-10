@@ -398,7 +398,6 @@ fn not_enough_space_changes_nothing() {
     assert_eq!(err, DownloadError::NotEnoughSpace { needed, free: needed - 1 });
     assert!(server.paths().is_empty(), "nothing downloaded");
     assert!(!staged(root.path()).exists());
-    assert_eq!(err.plain(), "The update needs 0.1 MB more space on the Kindle. Remove some books and try again.");
     // A part already downloaded counts.
     let app = &rel.manifest.component("app").unwrap().archive;
     fs::write(root.path().join(DOWNLOAD_DIR).join(format!("{}.tar.gz", app.sha256)), &rel.archive("app")[..1000])
@@ -509,22 +508,6 @@ fn archive_addresses_and_free_space() {
     let dir = tempfile::tempdir().unwrap();
     assert!(free_space(dir.path()).unwrap() > 0);
     assert!(free_space(&dir.path().join("missing")).is_err());
-}
-
-#[test]
-fn messages_are_plain() {
-    assert_eq!(
-        DownloadError::LowBattery(12).plain(),
-        "The battery is at 12%. Charge it to 20% or plug in a charger to update."
-    );
-    assert_eq!(
-        DownloadError::Network(FetchError::Timeout).plain(),
-        "The download was interrupted. Try again to continue it."
-    );
-    assert_eq!(
-        DownloadError::Check(CheckError::WifiOff).plain(),
-        "Turn on Wi-Fi in Settings → Wi-Fi & transfer, then try again."
-    );
 }
 
 /// Progress shows its first and last bytes and at most one step a second

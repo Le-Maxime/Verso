@@ -23,6 +23,7 @@ use crate::geom::Rect;
 use crate::gfx::{HAlign, TextRenderer};
 use crate::i18n::L10n;
 use crate::platform::sysinfo::{self, CpuSample, Snapshot, Storage};
+use crate::screens::format;
 use crate::screens::{Action, EventCx};
 use crate::ui::theme::{INK2, Theme};
 use crate::ui::widget::DrawCx;
@@ -241,7 +242,7 @@ impl AboutPage {
             (format!("{system:.0}%"), format!("{:.0}%", verso.min(system)))
         });
         let load =
-            self.snap.load.map_or(NONE.into(), |[one, five, fifteen]| format!("{one:.2}  {five:.2}  {fifteen:.2}"));
+            self.snap.load.map_or(NONE.into(), |loads| loads.map(|l| format::decimal(l.into(), 2, l10n)).join("  "));
         vec![
             (l10n.t("about-ram-free-total"), memory),
             (l10n.t("about-verso-ram"), rss),
@@ -317,8 +318,8 @@ fn format_uptime_local(secs: u64, l10n: L10n) -> String {
 fn free_of_total(free: u64, total: u64, l10n: L10n) -> String {
     const GB: u64 = 1 << 30;
     if total >= GB {
-        let free_gb = format!("{:.1}", free as f64 / GB as f64);
-        let total_gb = format!("{:.1}", total as f64 / GB as f64);
+        let free_gb = format::decimal(free as f64 / GB as f64, 1, l10n);
+        let total_gb = format::decimal(total as f64 / GB as f64, 1, l10n);
         l10n.fmt("about-storage-gb", &[("free", free_gb.into()), ("total", total_gb.into())])
     } else {
         l10n.fmt("about-storage-mb", &[("free", (free / (1 << 20)).into()), ("total", (total / (1 << 20)).into())])

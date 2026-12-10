@@ -212,7 +212,7 @@ fn online_card(
         })
     };
     let service = Service::for_test(&server.base, timeout, Box::new(link));
-    let tabs = Tabs::new(tab, &service, Waker::new(|| {}), languages);
+    let tabs = Tabs::new(tab, &service, Waker::new(|| {}), languages, L10n::default());
     let store = Store::at(std::env::temp_dir().join(format!("verso-online-card-{}", std::process::id())));
     Lookup::new(query, Rc::new(Worker::new(store, Waker::new(|| {}))), t, screen, None, Default::default(), tabs)
 }

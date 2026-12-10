@@ -11,7 +11,9 @@ fn tabs_ask_when_first_shown_and_once_per_word() {
     let worker = Rc::new(Worker::new(store, Waker::new(|| {})));
     let server = online();
     let service = Service::for_test(&server.base, Duration::from_secs(5), Box::new(|| Ok(Link::Connected)));
-    let tabs = |tab, translate| Tabs::new(tab, &service, Waker::new(|| {}), Languages::for_test(None, translate));
+    let tabs = |tab, translate| {
+        Tabs::new(tab, &service, Waker::new(|| {}), Languages::for_test(None, translate), L10n::default())
+    };
     let hits = || server.requests.lock().unwrap().len();
     let go = |lookup: &mut Lookup, tab| {
         let p = lookup.tab_point(tab);

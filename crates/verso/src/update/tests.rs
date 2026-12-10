@@ -2,9 +2,11 @@
 //! serving the signed fixtures in `crates/verso-update/testdata` (release
 //! 0.3.0: a required `app` and an optional `fonts` that needs app 0.3.0).
 use super::*;
+use crate::i18n::L10n;
 use crate::net::tests::{Reply, Server};
 use crate::platform::wifi::Radio;
 use crate::platform::wifi::tests::FakeRadio;
+use crate::screens::format;
 use std::sync::atomic::{AtomicU8, AtomicU64};
 use verso_update::InstalledComponent;
 use verso_update::stage::{STAGED_DIR, STAGED_FILE, Staged};
@@ -152,7 +154,7 @@ impl Bench {
     }
 
     fn note(&self) -> String {
-        self.updates.status().note(|at| format!("at {}", at - START))
+        format::update_status_note(&self.updates.status(), |at| format!("at {}", at - START), L10n::default())
     }
 }
 
@@ -262,7 +264,7 @@ fn wifi_off_is_quiet_unless_asked() {
         assert_eq!(b.updates.status().state, State::default(), "an automatic check without Wi-Fi isn't an attempt");
         b.check(true);
         assert_eq!(b.updates.status().problem, Some(problem.clone()));
-        assert_eq!(b.note(), problem.plain());
+        assert_eq!(b.note(), format::check_error_plain(&problem, L10n::default()));
     }
     assert!(b.server.paths().is_empty(), "never touched the network");
     assert!(b.root.path().join(check::STATE_PATH).metadata().is_err());
@@ -523,9 +525,6 @@ fn sources_and_sizes() {
     assert!(!s.https_only());
     assert_eq!(s.signature_url(), "http://localhost:8000/latest.json.minisig");
     assert!(Source { url: RELEASES_URL.into(), keys: vec![] }.https_only());
-    assert_eq!(file_size(6_095_497), "6.1 MB");
-    assert_eq!(file_size(94), "0.1 MB");
-    assert_eq!(file_size(2_400_000_000), "2.4 GB");
     assert_eq!(app_version().to_string(), env!("CARGO_PKG_VERSION"));
 }
 
@@ -806,11 +805,7 @@ fn keep_awake_left_by_a_crash_is_restored_at_start() {
 }
 
 #[test]
-fn rollback_reasons_and_details_read_plainly() {
-    assert_eq!(rollback_reason(&Reason::Requested), None);
-    assert!(rollback_reason(&Reason::Signal(6)).unwrap().contains("internal error"));
-    assert!(rollback_reason(&Reason::Signal(11)).unwrap().contains("signal 11"));
-    assert!(rollback_reason(&Reason::Hang).unwrap().contains("two minutes"));
+fn rollback_details_read_plainly() {
     let log: Vec<String> = [
         "2026/11/19 03:48:50.6053 INFO starting",
         "2026/11/19 03:48:50.7001 INFO library ready",
@@ -851,15 +846,6 @@ fn rollback_reasons_and_details_read_plainly() {
         rollback_details(&kindle[..2], 8),
         ["launcher: starting Verso", "INFO verso: screen: PaperWhite 6 1272x1696 @ 300 dpi, Portrait"]
     );
-}
-
-#[test]
-fn download_failures_have_a_heading_and_plain_words() {
-    let space = DownloadError::NotEnoughSpace { needed: 2_400_000_000, free: 0 };
-    assert_eq!(space.title(), "Not enough space");
-    assert!(space.plain().contains("2.4 GB"), "{}", space.plain());
-    assert_eq!(DownloadError::Check(CheckError::WifiOff).title(), "Wi-Fi is off");
-    assert!(DownloadError::Check(CheckError::WifiOff).plain().contains("Settings → Wi-Fi & transfer"));
 }
 
 #[test]

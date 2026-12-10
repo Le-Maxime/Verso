@@ -47,19 +47,6 @@ pub fn release_date(date: &str, l10n: L10n) -> String {
     }
 }
 
-fn rollback_reason(reason: &Reason, l10n: L10n) -> Option<String> {
-    Some(match reason {
-        Reason::Requested => return None,
-        Reason::Exit(code) => l10n.fmt("rollback-reason-exit", &[("code", (*code).into())]),
-        Reason::Signal(6) => l10n.t("rollback-reason-abort").into_owned(),
-        Reason::Signal(signal) => l10n.fmt("rollback-reason-signal", &[("signal", (*signal).into())]),
-        Reason::Hang => l10n.t("rollback-reason-hang").into_owned(),
-        Reason::Interrupted => l10n.t("rollback-reason-interrupted").into_owned(),
-        Reason::Install => l10n.t("rollback-reason-install").into_owned(),
-        Reason::Other(other) => l10n.fmt("rollback-reason-other", &[("reason", other.as_str().into())]),
-    })
-}
-
 /// What the person chose on the offer sheet.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum OfferEvent {
@@ -328,7 +315,7 @@ impl UpdateScreen {
                 heading,
                 l10n.fmt(
                     "update-downloading-progress",
-                    &[("done", megabytes_done(*done).into()), ("total", format::file_size(*total, l10n).into())],
+                    &[("done", megabytes_done(*done, l10n).into()), ("total", format::file_size(*total, l10n).into())],
                 ),
                 Some(done * 1000 / (*total).max(1)),
             ),
@@ -387,8 +374,8 @@ impl UpdateScreen {
 }
 
 /// "2.1" of "6.1 MB": the part done, in megabytes.
-fn megabytes_done(done: u64) -> String {
-    format!("{:.1}", done as f64 / 1e6)
+fn megabytes_done(done: u64, l10n: L10n) -> String {
+    format::decimal(done as f64 / 1e6, 1, l10n)
 }
 
 impl Screen for UpdateScreen {
@@ -594,7 +581,7 @@ impl RollbackSheet {
             }
             (title, summary)
         };
-        let reason = rollback_reason(&rollback.reason, l10n);
+        let reason = format::rollback_reason(&rollback.reason, l10n);
         let details = if reason.is_some() { update::rollback_details(&rollback.log, 8) } else { Vec::new() };
         let height = if details.is_empty() { t.mm(62.0) } else { t.mm(95.0) };
         let sheet = sheet(title, height, screen, t);

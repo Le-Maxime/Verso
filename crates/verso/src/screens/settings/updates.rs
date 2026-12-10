@@ -200,7 +200,9 @@ impl Page for UpdatesPage {
         let mut rows =
             vec![Row::custom("version", l10n.t("updates-version")).keywords(l10n.keywords("updates-kw-version"))];
         if !available {
-            let note = format::update_status_note(&self.status, LocalDateTime::at(update::unix_now()), l10n);
+            let now = LocalDateTime::at(update::unix_now());
+            let when = |at| format::since_unix(at, now, l10n).unwrap_or_default();
+            let note = format::update_status_note(&self.status, when, l10n);
             rows.push(
                 Row::button("check", l10n.t("updates-check"), ButtonKind::Secondary)
                     .keywords(l10n.keywords("updates-kw-check"))

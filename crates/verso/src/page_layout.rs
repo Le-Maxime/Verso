@@ -96,27 +96,6 @@ impl BarItem {
         BarItem::Clock12,
         BarItem::Battery,
     ];
-
-    /// The item's name in the slot picker.
-    #[cfg(test)]
-    pub fn label(self) -> &'static str {
-        match self {
-            BarItem::ChapterTitle => "Chapter title",
-            BarItem::ChapterPagesLeft => "Chapter and pages left",
-            BarItem::BookTitle => "Book title",
-            BarItem::Author => "Author",
-            BarItem::PagesLeft => "Pages left in chapter",
-            BarItem::PageInChapter => "Page in chapter",
-            BarItem::TimeLeftChapter => "Time left in chapter",
-            BarItem::Percent => "Percent",
-            BarItem::PageTotal => "Page / total",
-            BarItem::BookPage => "Book page",
-            BarItem::TimeLeftBook => "Time left in book",
-            BarItem::Clock24 => "Clock (24 h)",
-            BarItem::Clock12 => "Clock (12 h)",
-            BarItem::Battery => "Battery",
-        }
-    }
 }
 
 /// Which page numbering the reader uses outside the page bars (Contents,
@@ -410,8 +389,6 @@ mod tests {
         }
         assert!(bar.moves_fixed(&base));
         assert!(line_top.moves_fixed(&base));
-        let labels: std::collections::HashSet<_> = BarItem::ALL.iter().map(|i| i.label()).collect();
-        assert_eq!(labels.len(), BarItem::ALL.len(), "every item has its own name");
     }
 
     #[test]

@@ -3,6 +3,7 @@
 ## Locale Metadata
 
 locale-name = Русский
+decimal-separator = ,
 
 ## Common Actions & Switches
 
