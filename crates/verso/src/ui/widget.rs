@@ -111,7 +111,7 @@ impl<'a> DrawCx<'a> {
 
     pub fn battery(&mut self, rect: Rect) {
         if let Some(battery) = self.battery {
-            let label = format!("{}%{}", battery.percent, if battery.charging { " · Charging" } else { "" });
+            let label = battery_text(self.l10n, battery);
             self.line(&label, self.theme.caption, rect, HAlign::Right);
         }
     }
@@ -176,6 +176,15 @@ const BATTERY_GAP_MM: f32 = 0.8;
 
 fn battery_label(battery: crate::platform::Battery) -> String {
     format!("{}%", battery.percent.min(100))
+}
+
+fn battery_text(l10n: crate::i18n::L10n, battery: crate::platform::Battery) -> String {
+    let percent = battery.percent.min(100);
+    if battery.charging {
+        l10n.fmt("battery-level-charging", &[("percent", percent.into())])
+    } else {
+        l10n.fmt("battery-level", &[("percent", percent.into())])
+    }
 }
 
 /// Tracks a finger on something you can tap.
