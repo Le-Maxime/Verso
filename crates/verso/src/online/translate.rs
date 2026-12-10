@@ -28,13 +28,6 @@ pub enum Provider {
 impl Provider {
     pub const ALL: [Provider; 2] = [Provider::Google, Provider::DeepL];
 
-    pub fn service_name(self) -> &'static str {
-        match self {
-            Provider::Google => "Google Translate",
-            Provider::DeepL => "DeepL",
-        }
-    }
-
     /// For the lookup card's narrow service button.
     pub fn short_name(self) -> &'static str {
         match self {

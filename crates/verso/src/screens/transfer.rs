@@ -489,9 +489,10 @@ fn setting_change(change: SettingChange, l10n: L10n) -> String {
         SettingChange::SyncLogin => l10n.t("transfer-setting-sync-saved").into_owned(),
         SettingChange::DeepLKeySaved => l10n.t("translate-key-saved").into_owned(),
         SettingChange::DeepLKeyRemoved => l10n.t("translate-key-removed").into_owned(),
-        SettingChange::TranslateProvider(provider) => {
-            l10n.fmt("transfer-setting-translate", &[("provider", provider.service_name().into())])
-        }
+        SettingChange::TranslateProvider(provider) => l10n.fmt(
+            "transfer-setting-translate",
+            &[("provider", crate::screens::format::translate_service(provider, l10n).into())],
+        ),
     }
 }
 

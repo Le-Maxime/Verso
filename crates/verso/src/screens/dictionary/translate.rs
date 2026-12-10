@@ -19,7 +19,6 @@ use crate::{
         widgets::Row,
     },
 };
-use std::borrow::Cow;
 
 #[derive(Default)]
 pub struct Translate(Slot<Translation>);
@@ -127,24 +126,17 @@ impl Translate {
                 let provider = languages.target.map_or(Provider::Google, |target| {
                     effective_provider(languages.provider, languages.deepl_api_key.as_deref(), languages.source, target)
                 });
-                let service = provider_display_name(provider, l10n);
+                let service = crate::screens::format::translate_service(provider, l10n);
                 error_message(e, &service, t, l10n)
             }
         }
     }
 }
 
-fn provider_display_name(provider: Provider, l10n: L10n) -> Cow<'static, str> {
-    match provider {
-        Provider::Google => l10n.t("lookup-provider-google"),
-        Provider::DeepL => Cow::Borrowed("DeepL"),
-    }
-}
-
 /// The service that answered and, when DeepL is chosen but Google answered,
 /// why: otherwise the switch goes unnoticed.
 fn attribution(translation: &Translation, l: &Languages, l10n: L10n) -> String {
-    let service = provider_display_name(translation.provider, l10n);
+    let service = crate::screens::format::translate_service(translation.provider, l10n);
     let why = match (l.provider, translation.provider, l.target) {
         (Provider::DeepL, Provider::Google, Some(target)) => {
             deepl_fallback(l.deepl_api_key.as_deref(), l.source, target)

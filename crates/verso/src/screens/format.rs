@@ -626,6 +626,15 @@ pub fn sync_address_error(why: AddressError, l10n: L10n) -> Cow<'static, str> {
     })
 }
 
+/// A translation service's name (`Google Translate`, `DeepL`).
+pub fn translate_service(provider: crate::online::translate::Provider, l10n: L10n) -> Cow<'static, str> {
+    use crate::online::translate::Provider;
+    match provider {
+        Provider::Google => l10n.t("lookup-provider-google"),
+        Provider::DeepL => Cow::Borrowed("DeepL"),
+    }
+}
+
 /// Why a typed DeepL API key was refused.
 pub fn deepl_key_error(why: KeyError, l10n: L10n) -> Cow<'static, str> {
     l10n.t(match why {
