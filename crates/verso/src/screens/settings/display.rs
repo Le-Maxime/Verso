@@ -221,6 +221,7 @@ pub(super) struct LanguageScreen {
 impl LanguageScreen {
     pub(super) fn new(t: &Theme, screen: Rect, env: Env) -> Self {
         let mut top = TopBar::new(PageId::Language.title(env.store.l10n()), true);
+        top.show_battery = true;
         top.place(screen, t);
         let mut this = Self { env, screen, top, list: List::new(Vec::new()), pager: Pager::new(1) };
         this.reload(t);
@@ -245,7 +246,7 @@ impl LanguageScreen {
             Rect { h: below.h - pager_h, ..below },
             Rect::new(below.x + t.margin, below.bottom() - pager_h, below.w - 2 * t.margin, t.button_h),
         );
-        self.list.place(list_rect, t.row, 0);
+        self.list.place(list_rect, t.row, t.margin);
         self.pager.place(pager_rect, t);
         self.pager.set(self.list.page, self.list.paging().pages());
     }
