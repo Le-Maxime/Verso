@@ -18,7 +18,7 @@ fn saved_tiles_show_in_their_order_and_ask_for_their_actions() {
     assert_eq!(tap_tile(&mut d, Tile::Report), Some(DrawerEvent::Report));
     let mut canvas = Canvas::new(1272, 1696);
     let (mut text, mut icons, mut hints) = (TextRenderer::new(), IconRenderer::default(), Vec::new());
-    d.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints));
+    d.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut hints));
     // Every tile, Bluetooth and Sync found: past the cap, the last ones
     // before Settings give way.
     d.chosen = crate::store::fix_drawer_tiles(Tile::ALL);
@@ -310,6 +310,7 @@ fn light_sliders_follow_the_model_range() {
         LEGACY_DRAWER_TILES.to_vec(),
         None,
         Instant::now(),
+        crate::i18n::L10n::english(),
     );
     let light = row_parts(&t, d.layout().sliders[0], false).slider;
     let warmth = row_parts(&t, d.layout().sliders[1], false).slider;
@@ -345,6 +346,7 @@ fn late_frontlight_reading_adds_the_sliders_once() {
         LEGACY_DRAWER_TILES.to_vec(),
         None,
         Instant::now(),
+        crate::i18n::L10n::english(),
     );
     assert!(d.layout().sliders.is_empty());
     let short = d.rect().h;
@@ -365,7 +367,7 @@ fn drawing_shows_on_pending_and_pressed_tiles() {
     let refresh = tile_at(&d, Tile::Refresh);
     d.on_gesture(&Gesture::Down(refresh));
     {
-        let mut cx = DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints);
+        let mut cx = DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut hints);
         d.draw(&mut cx);
     }
     let px = |p: Point| canvas.gray_data()[p.y as usize * 1272 + p.x as usize];

@@ -150,7 +150,7 @@ impl Frame {
     fn draw(&mut self, s: &mut StatsScreen, t: &Theme) {
         self.canvas.fill(PAPER);
         self.hints.clear();
-        s.draw(&mut DrawCx::new(&mut self.canvas, &mut self.text, &mut self.icons, t, &mut self.hints));
+        s.draw(&mut DrawCx::english(&mut self.canvas, &mut self.text, &mut self.icons, t, &mut self.hints));
     }
     /// The pixels of `r`.
     fn pixels(&self, r: Rect) -> Vec<u8> {

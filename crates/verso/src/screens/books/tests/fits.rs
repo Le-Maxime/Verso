@@ -77,7 +77,7 @@ fn number_badges_follow_the_setting_and_multiselect_and_search_header_expands() 
     let draw_px = |books: &mut Books| {
         let (mut canvas, mut text, mut icons) = renderers(1272, 1696);
         canvas.fill(PAPER);
-        books.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
+        books.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
         canvas.gray_data()[sample.1 as usize * 1272 + sample.0 as usize]
     };
 
@@ -182,7 +182,7 @@ fn list_view_keeps_the_first_item_sizes_rows_by_content_and_loads_no_covers() ->
     let (mut canvas, mut text, mut icons) = renderers(1272, 1696);
     for folder in [None, Some("/books/F00")] {
         with_cx(&t, screen, |cx| books.navigate(folder.map(PathBuf::from), cx));
-        books.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
+        books.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
         assert!(books.previews.get(std::path::Path::new("/books/F00")).is_none(), "{folder:?}");
         assert!(books.thumbnails.images.is_empty() && books.thumbnails.requests.is_empty(), "{folder:?}");
         assert!(books.neighbour_covers(&t).is_empty(), "{folder:?}");
@@ -273,7 +273,7 @@ fn books_layout_fits_six_screens() -> anyhow::Result<()> {
             assert_eq!(books.books.len(), 4, "{w}x{h}: 4 recent books in portrait");
         }
         let mut canvas = crate::gfx::Canvas::new(w as u32, h as u32);
-        books.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
+        books.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
 
         // The shelf instead: two rows alone in portrait, one otherwise.
         let history = std::mem::take(&mut books.home);
@@ -292,7 +292,7 @@ fn books_layout_fits_six_screens() -> anyhow::Result<()> {
                 let cover = books.cover_rect(cell, &t);
                 assert!(cover.h * 100 >= cell.w * 3 / 2 * 80, "{w}x{h}: covers fill the cell: {cover:?} {cell:?}");
             }
-            books.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
+            books.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
         }
         books.home = history;
 
@@ -324,7 +324,7 @@ fn books_layout_fits_six_screens() -> anyhow::Result<()> {
             let titles: Vec<_> = books.books.iter().map(|b| sort::Natural::new(&b.metadata.title)).collect();
             assert!(titles.is_sorted(), "{w}x{h}: fixed Title order");
         });
-        books.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
+        books.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
         drop(books);
 
         // Library tiles: folder previews inside their tile, selection badges inside
@@ -479,7 +479,7 @@ fn library_book_tiles_dimensions_outlines_and_progress_bars() -> anyhow::Result<
     }
     let (mut canvas, mut text, mut icons) = renderers(1272, 1696);
     canvas.fill(PAPER);
-    books.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
+    books.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
     let px = |x: i32, y: i32| canvas.gray_data()[y as usize * 1272 + x as usize];
     // Book 0 (in progress, 50%): 2 px INK outline + 6 px bar (left INK, right LINE).
     let c0 = books.cover_rect(cells[0].1, &t);
@@ -519,7 +519,7 @@ fn library_book_tiles_dimensions_outlines_and_progress_bars() -> anyhow::Result<
     // unread book (length unknown) shows its full-width track.
     books.progress = progress::Look { style: ProgressStyle::Dotted, by_length: true };
     canvas.fill(PAPER);
-    books.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
+    books.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
     let px = |x: i32, y: i32| canvas.gray_data()[y as usize * 1272 + x as usize];
     let outline = cover_outline(&t);
     assert_eq!(px(c0.x + 1, c0.bottom() + outline - 1), PAPER, "a gap below the cover outline");

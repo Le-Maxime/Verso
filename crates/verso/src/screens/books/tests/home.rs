@@ -106,7 +106,7 @@ fn home_portrait_layout_matches_mockup_dimensions_and_cover_outlines() -> anyhow
     // Drawing paints a 3 px black divider.
     let (mut canvas, mut text, mut icons) = renderers(1272, 1696);
     let mut hints = Vec::new();
-    books.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints));
+    books.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut hints));
     let px = |canvas: &crate::gfx::Canvas, x: i32, y: i32| canvas.gray_data()[y as usize * 1272 + x as usize];
     assert_eq!(px(&canvas, t.margin + 100, div_y), INK);
     // Pressing the Library card inverts it with a Fast hint.
@@ -116,7 +116,7 @@ fn home_portrait_layout_matches_mockup_dimensions_and_cover_outlines() -> anyhow
     });
     hints.clear();
     canvas.fill(PAPER);
-    books.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints));
+    books.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut hints));
     assert!(hints.iter().any(|h| h.rect == books.home_view.library_card && h.mode == RefreshMode::Fast));
     assert_eq!(px(&canvas, books.home_view.library_card.x + 20, books.home_view.library_card.y + 20), INK_FILL);
     drop(books);
@@ -241,7 +241,7 @@ fn home_empty_and_partial_states_anchor_library_card() -> anyhow::Result<()> {
     let empty_notice = books.home_view.notice_rect;
     // Prompt draws inside the empty region above notice_rect.
     let (mut canvas, mut text, mut icons) = renderers(1272, 1696);
-    books.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
+    books.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
     let gray = canvas.gray_data();
     let prompt_ink = (t.top_bar..books.home_view.notice_rect.y)
         .flat_map(|y| (t.margin..screen.right() - t.margin).map(move |x| gray[y as usize * 1272 + x as usize]))
@@ -401,7 +401,7 @@ fn home_settings_hide_recent_books_and_reading_stats() -> anyhow::Result<()> {
             assert!(matches!(books.on_gesture(Gesture::Tap(old_stats), cx), Action::None), "{w}x{h}");
         });
         let mut canvas = crate::gfx::Canvas::new(w as u32, h as u32);
-        books.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
+        books.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
     }
 
     // With nothing in progress and Recent books off, Start reading stays hidden
@@ -471,19 +471,19 @@ fn home_hero_cover_falls_back_then_upgrades_when_ready() -> anyhow::Result<()> {
     // First draw: hero PNG absent -> falls back to the 288x432 thumbnail and requests the hero once.
     let (_, mut text, mut icons) = renderers(1, 1);
     let mut canvas = crate::gfx::Canvas::new(screen.w as u32, screen.h as u32);
-    books.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
+    books.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
     let (cw, ch) = (cover.w as u32, cover.h as u32);
     let cache_key = (key.clone(), cover.w, cover.h, Fit::Hero);
     assert_eq!(books.thumbnails.images[&cache_key].cover.sample_pixel(cw / 2, ch / 2), 102);
     // Second draw before hero finishes does not duplicate the request.
-    books.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
+    books.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
     assert!(books.thumbnails.take_hero_request().is_none());
 
     // Once the worker writes the hero PNG and notifies, the fallback entry is evicted and replaced.
     std::fs::create_dir_all(store.hero_cover_dir())?;
     image::GrayImage::from_pixel(cw, ch, image::Luma([221])).save(store.hero_cover_path(&key, cw, ch))?;
     books.thumbnails.hero_ready(&[(key.clone(), cw, ch)]);
-    books.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
+    books.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
     assert_eq!(books.thumbnails.images[&cache_key].cover.sample_pixel(cw / 2, ch / 2), 221);
     assert!(books.thumbnails.take_hero_request().is_none());
 

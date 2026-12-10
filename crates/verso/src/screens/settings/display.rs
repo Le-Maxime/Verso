@@ -265,7 +265,6 @@ impl Screen for LanguageScreen {
     }
 
     fn draw(&mut self, cx: &mut DrawCx) {
-        self.top.title = PageId::Language.title(cx.l10n).into_owned();
         cx.fill(self.screen, PAPER);
         self.top.draw(cx);
         self.list.draw(cx);
@@ -293,7 +292,7 @@ impl Screen for LanguageScreen {
         }
         if let Some(ListEvent::Tapped(i)) = event
             && let Some(&loc) = i18n::locales().get(i)
-            && loc.code() != self.env.store.l10n().code()
+            && loc != cx.l10n
         {
             if save(&self.env.store, cx, "settings-what-language", |s| s.language = loc.code().to_owned()) {
                 self.reload(cx.theme);

@@ -109,11 +109,6 @@ impl TopDrawer {
     }
 
     pub fn draw(&mut self, cx: &mut DrawCx) {
-        if self.l10n != cx.l10n {
-            self.l10n = cx.l10n;
-            self.rotation =
-                RotationPanel::new(cx.theme, self.layout.rotation, self.orientation, self.auto_rotate, cx.l10n);
-        }
         let t = cx.theme;
         let r = self.layout.panel;
         // Like a bottom sheet turned over: the top edge is off screen, and

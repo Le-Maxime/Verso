@@ -437,7 +437,6 @@ fn run() -> Result<i32> {
     }
     let app_us = t_app.elapsed().as_micros();
     let t_setup = Instant::now();
-    app.set_l10n(store.l10n());
     app.set_orientation(orientation);
     app.set_auto_rotate(auto_rotate);
     app.set_dark(settings.dark_mode);
@@ -655,7 +654,7 @@ fn run() -> Result<i32> {
             continue;
         }
         if let Some(state) = app.prepare_rebuild() {
-            log::info!("interface font changed: {state:?}");
+            log::info!("interface font or language changed: {state:?}");
             gestures.reset();
             let name = opts.screen.as_deref();
             app.rebuild(|theme, rect, kept| {

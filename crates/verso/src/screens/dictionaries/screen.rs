@@ -93,7 +93,6 @@ impl Screen for Dictionaries {
     }
 
     fn on_gesture(&mut self, g: Gesture, cx: &mut EventCx) -> Action {
-        self.l10n = cx.l10n;
         cx.redraw();
         if let Some(install) = &mut self.install {
             match install.on_gesture(&g) {
@@ -218,7 +217,6 @@ impl Screen for Dictionaries {
         self.pending
     }
     fn on_background(&mut self, cx: &mut EventCx) {
-        self.l10n = cx.l10n;
         if self.returning {
             self.returning = false;
             self.catalog(false);

@@ -184,7 +184,7 @@ fn the_passage_bar_floats_beside_the_selection_on_every_screen() {
                 // Coloured swatches never go out as black-and-white Fast.
                 let mut canvas = Canvas::new(w as u32, h as u32);
                 let (mut text, mut icons, mut hints) = (TextRenderer::new(), IconRenderer::default(), vec![]);
-                bar.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints));
+                bar.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut hints));
                 assert!(hints.iter().all(|u| u.mode != crate::platform::RefreshMode::Fast));
                 assert_eq!(tap(&mut bar, outside), None);
                 assert!(bar.picker().is_none());
@@ -206,7 +206,7 @@ fn the_passage_bar_floats_beside_the_selection_on_every_screen() {
             let mut canvas = Canvas::new(w as u32, h as u32);
             canvas.fill(crate::ui::theme::PAPER);
             let (mut text, mut icons) = (TextRenderer::new(), IconRenderer::default());
-            bar.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut vec![]));
+            bar.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut vec![]));
             save_capture(&canvas, w, h, "passage-bar-long");
             let style = t.caption.weight(Weight::SemiBold);
             for (label, action) in
@@ -220,7 +220,7 @@ fn the_passage_bar_floats_beside_the_selection_on_every_screen() {
         let mut canvas = Canvas::new(w as u32, h as u32);
         canvas.fill(crate::ui::theme::PAPER);
         let (mut text, mut icons, mut hints) = (TextRenderer::new(), IconRenderer::default(), vec![]);
-        bar.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints));
+        bar.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut hints));
         let gray = |canvas: &Canvas, p: crate::geom::Point| canvas.gray_data()[(p.y * w + p.x) as usize];
         let highlight = bar.cell(SelectionAction::Highlight);
         assert_eq!(
@@ -233,7 +233,7 @@ fn the_passage_bar_floats_beside_the_selection_on_every_screen() {
         let note = bar.cell(SelectionAction::Note).center();
         bar.on_gesture(&Gesture::Down(note));
         let mut pressed = vec![];
-        bar.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut pressed));
+        bar.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut pressed));
         assert!(pressed.iter().any(|u| u.mode == crate::platform::RefreshMode::Fast && u.rect.contains(note)));
     }
 }

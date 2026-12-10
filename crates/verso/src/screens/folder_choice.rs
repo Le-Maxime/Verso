@@ -138,15 +138,7 @@ impl FolderChoice {
     /// picker or Wi-Fi transfer, or after a change elsewhere).
     pub fn reload(&mut self, t: &Theme) {
         self.folders = chosen_folders(&self.store);
-        self.l10n = self.store.l10n();
         self.discover(t);
-    }
-
-    pub fn set_l10n(&mut self, t: &Theme, l10n: L10n) {
-        if self.l10n != l10n {
-            self.l10n = l10n;
-            self.refresh(t);
-        }
     }
 
     /// The chosen folders show at once; counts and found folders follow.
@@ -301,7 +293,6 @@ impl FolderChoice {
     }
 
     fn toggle(&mut self, i: usize, cx: &mut EventCx) {
-        self.l10n = cx.l10n;
         let path = self.rows[i].path.clone();
         let folders = if let Some(outer) = self.folders.iter().find(|f| **f != path && path.starts_with(f)).cloned() {
             // Ticked as part of a wider chosen folder: narrow that one to
@@ -345,7 +336,6 @@ impl FolderChoice {
     /// Takes what the walk found, and saves the ticked folders when it
     /// ends. True when the list changed.
     pub fn on_background(&mut self, cx: &mut EventCx) -> bool {
-        self.l10n = cx.l10n;
         let Some(walk) = &self.discovery else { return false };
         let finished = walk.finished();
         let loose = walk.loose();
@@ -404,7 +394,6 @@ impl FolderChoice {
 
     pub fn draw(&mut self, cx: &mut DrawCx) {
         let t = cx.theme;
-        self.set_l10n(t, cx.l10n);
         self.list.draw(cx);
         if self.pager.pages > 1 {
             self.pager.draw(cx);

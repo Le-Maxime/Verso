@@ -23,7 +23,7 @@ use crate::store::BookStateIds;
 use crate::ui::gesture::{Direction, Gesture};
 use crate::ui::theme::{FILL, INK, INK_FILL, INK2, INK3, LINE, PAPER, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
-use crate::ui::widgets::{Pager, PagerEvent, Segment, Segmented, Sheet};
+use crate::ui::widgets::{Pager, PagerEvent, Segmented, Sheet};
 
 const FILTERS: [Filter; 2] = [Filter::All, Filter::Finished];
 
@@ -70,10 +70,6 @@ impl BooksTab {
             row_h: 1,
             screen: Rect::default(),
         }
-    }
-
-    pub fn set_l10n(&mut self, l10n: L10n) {
-        self.filters.items = filter_labels(l10n).into_iter().map(|s| Segment::Text(s.into_owned())).collect();
     }
 
     pub fn place(&mut self, t: &Theme, area: Rect, screen: Rect) {

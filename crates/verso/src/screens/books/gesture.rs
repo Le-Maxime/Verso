@@ -284,7 +284,6 @@ impl Books {
     /// The body of `Screen::on_gesture`, which calls it: an inherent
     /// `on_gesture` would shadow the trait method at every call site.
     pub(super) fn handle_gesture(&mut self, g: Gesture, cx: &mut EventCx) -> Action {
-        self.l10n = cx.l10n;
         self.last_input = cx.now;
         if matches!(g, Gesture::Down(_)) {
             self.touching = true;

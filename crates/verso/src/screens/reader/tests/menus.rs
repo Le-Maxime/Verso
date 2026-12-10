@@ -203,7 +203,7 @@ fn the_corner_and_the_menu_ribbon_toggle_the_bookmark_without_rendering_the_page
         let (mut canvas, mut text, mut icons) =
             (crate::gfx::Canvas::new(600, 800), crate::gfx::TextRenderer::new(), crate::gfx::IconRenderer::default());
         let mut hints = vec![];
-        r.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &theme, &mut hints));
+        r.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &theme, &mut hints));
         let mark = r.mark_rect(&theme);
         let inked = canvas.gray_data()[(mark.center().y * 600 + mark.center().x) as usize] == INK;
         assert!(hints.iter().all(|h| h.mode != RefreshMode::Fast), "a tapped mark gets a grayscale refresh");

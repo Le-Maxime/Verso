@@ -331,7 +331,7 @@ mod tests {
         s.dot = Some(2);
         let rect = Rect::new(20, 20, 600, t.button_h);
         s.place(rect);
-        s.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
+        s.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
 
         let at = |x: i32, y: i32| canvas.gray_data()[y as usize * 700 + x as usize];
         let segs: Vec<_> = s.segments().collect();

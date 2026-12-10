@@ -265,7 +265,7 @@ fn picker_and_typing_expand_temporarily_and_actions_are_direct() {
     let draw = |lookup: &mut Lookup| {
         let mut canvas = Canvas::new(screen.w as u32, screen.h as u32);
         let (mut text, mut icons) = (TextRenderer::new(), IconRenderer::default());
-        lookup.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut vec![]));
+        lookup.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut vec![]));
     };
     assert!(!lookup.warnings.is_empty());
     draw(&mut lookup);
@@ -307,7 +307,7 @@ fn the_pager_shows_only_for_definitions_longer_than_a_page() {
     let mut canvas = Canvas::new(screen.w as u32, screen.h as u32);
     let mut draw = |lookup: &mut Lookup| {
         canvas.fill(crate::ui::theme::PAPER);
-        lookup.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut vec![]));
+        lookup.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut vec![]));
     };
     draw(&mut lookup);
     assert!(lookup.paged && lookup.pager.visible());

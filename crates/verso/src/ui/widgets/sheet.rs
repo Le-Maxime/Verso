@@ -122,7 +122,7 @@ mod tests {
     fn draw(sheet: &Sheet, theme: &Theme) -> Canvas {
         let (mut canvas, mut text, mut icons) = (Canvas::new(1272, 1696), TextRenderer::new(), IconRenderer::default());
         canvas.fill(0x80);
-        sheet.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, theme, &mut Vec::new()));
+        sheet.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, theme, &mut Vec::new()));
         canvas
     }
 

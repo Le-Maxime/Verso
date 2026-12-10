@@ -142,7 +142,7 @@ fn selection_ticks_refresh_in_grayscale_without_covering_the_cover() -> anyhow::
     let mut draw = |books: &mut Books| {
         let mut hints = Vec::new();
         canvas.fill(PAPER);
-        books.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints));
+        books.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut hints));
         let mode = |p: Point| hints.iter().filter(|h| h.rect.contains(p)).map(|h| h.mode).max();
         (mode(cover0.center()), mode(badge0.center()))
     };

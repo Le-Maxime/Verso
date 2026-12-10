@@ -146,10 +146,10 @@ mod tests {
         a.place(Rect::new(0, 0, 700, 400));
         let mut canvas = Canvas::new(700, 400);
         let mut icons = IconRenderer::default();
-        a.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
+        a.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
         assert!(a.scroll > 0, "the cursor at the end scrolls the box");
         a.edit(&TextInput::Home);
-        a.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
+        a.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
         assert_eq!(a.scroll, 0);
     }
 
@@ -188,9 +188,9 @@ mod tests {
         let mut checked = 0;
         loop {
             let mut drawn = Canvas::new(720, 460);
-            a.draw(&mut DrawCx::new(&mut drawn, &mut text, &mut icons, &t, &mut Vec::new()));
+            a.draw(&mut DrawCx::english(&mut drawn, &mut text, &mut icons, &t, &mut Vec::new()));
             let mut alone = Canvas::new(720, 460);
-            draw_rows_alone(&a, &mut DrawCx::new(&mut alone, &mut text, &mut icons, &t, &mut Vec::new()));
+            draw_rows_alone(&a, &mut DrawCx::english(&mut alone, &mut text, &mut icons, &t, &mut Vec::new()));
             assert!(drawn.raw() == alone.raw(), "cursor at {} (scroll {})", a.cursor, a.scroll);
             checked += 1;
             if a.cursor == 0 {
@@ -209,10 +209,10 @@ mod tests {
         let mut icons = IconRenderer::default();
         let mut unfocused = Canvas::new(w, h);
         a.focused = false;
-        a.draw(&mut DrawCx::new(&mut unfocused, text, &mut icons, t, &mut Vec::new()));
+        a.draw(&mut DrawCx::english(&mut unfocused, text, &mut icons, t, &mut Vec::new()));
         let mut focused = Canvas::new(w, h);
         a.focused = true;
-        a.draw(&mut DrawCx::new(&mut focused, text, &mut icons, t, &mut Vec::new()));
+        a.draw(&mut DrawCx::english(&mut focused, text, &mut icons, t, &mut Vec::new()));
 
         let mut u_gray = vec![0u8; (w * h) as usize];
         let mut f_gray = vec![0u8; (w * h) as usize];

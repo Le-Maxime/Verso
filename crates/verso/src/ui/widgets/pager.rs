@@ -250,7 +250,7 @@ mod tests {
         let mut canvas = Canvas::new(1272, 400);
         canvas.fill(PAPER);
         let (mut text, mut icons) = (TextRenderer::new(), IconRenderer::default());
-        p.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &theme, &mut vec![]));
+        p.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &theme, &mut vec![]));
         assert!(canvas.gray_data().iter().all(|&px| px == PAPER));
         p.on_gesture(&Gesture::Down(mid));
         assert_eq!(p.on_gesture(&Gesture::Tap(mid)), None);

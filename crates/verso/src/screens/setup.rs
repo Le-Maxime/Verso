@@ -432,9 +432,6 @@ impl SetupScreen {
     fn draw_welcome(&mut self, cx: &mut DrawCx) {
         let t = cx.theme;
         let l10n = cx.l10n;
-        if self.language.label != l10n.name() {
-            self.language.label = l10n.name().to_owned();
-        }
         let subtitle = l10n.t("setup-welcome-subtitle");
         let untested = self.untested.then(|| {
             let model = self.store.model_name().unwrap_or_else(|| crate::platform::device_name().to_owned());
@@ -665,7 +662,6 @@ impl Screen for SetupScreen {
     /// Takes the folders the walk found and saves the ticked ones when it
     /// ends; follows the library scan and the KOReader import.
     fn on_background(&mut self, cx: &mut EventCx) {
-        self.l10n = cx.l10n;
         let waiting = self.flow.is_none();
         self.sync_koreader();
         let (moved, _) = self.flow.as_mut().map_or((false, None), |f| f.on_background(cx.l10n));
@@ -680,7 +676,6 @@ impl Screen for SetupScreen {
 
     /// Back from the folder picker or Wi-Fi transfer: count again.
     fn on_return(&mut self, cx: &mut EventCx) {
-        self.l10n = cx.l10n;
         self.folders.reload(cx.theme);
         cx.redraw();
     }
@@ -704,10 +699,6 @@ impl Screen for SetupScreen {
     }
 
     fn draw(&mut self, cx: &mut DrawCx) {
-        if self.l10n != cx.l10n {
-            self.l10n = cx.l10n;
-            self.top.title = self.current().title(cx.l10n).into_owned();
-        }
         let page = self.current();
         if page == Page::Welcome {
             self.draw_welcome(cx);
@@ -749,7 +740,6 @@ impl Screen for SetupScreen {
     }
 
     fn on_gesture(&mut self, g: Gesture, cx: &mut EventCx) -> Action {
-        self.l10n = cx.l10n;
         cx.redraw();
         let page = self.current();
         if page == Page::Welcome {
@@ -758,7 +748,7 @@ impl Screen for SetupScreen {
                     Some(MenuEvent::Chosen(i)) => {
                         self.lang_menu = None;
                         if let Some(&loc) = i18n::locales().get(i)
-                            && loc.code() != self.store.l10n().code()
+                            && loc != self.l10n
                             && self.save(cx, "settings-what-language", |s| s.language = loc.code().to_owned())
                         {
                             return Action::Language;
@@ -773,8 +763,7 @@ impl Screen for SetupScreen {
                 let items = i18n::locales().iter().map(|loc| (None, loc.name().to_owned())).collect();
                 let r = self.language.rect();
                 let mut menu = PopupMenu::open(items, Point::new(r.x + r.w / 2, r.bottom()), self.screen, cx.theme);
-                let current = self.store.l10n().code();
-                let selected = i18n::locales().iter().position(|loc| loc.code() == current);
+                let selected = i18n::locales().iter().position(|&loc| loc == self.l10n);
                 menu.set_checked(selected);
                 self.lang_menu = Some(menu);
                 return Action::None;
@@ -889,7 +878,7 @@ mod tests {
         use crate::gfx::{Canvas, IconRenderer, TextRenderer};
         let (mut canvas, mut text, mut icons) =
             (Canvas::new(SCREEN.w as u32, SCREEN.h as u32), TextRenderer::new(), IconRenderer::default());
-        s.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, t, &mut vec![]));
+        s.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, t, &mut vec![]));
     }
 
     fn with_cx<R>(t: &Theme, f: impl FnOnce(&mut EventCx) -> R) -> R {

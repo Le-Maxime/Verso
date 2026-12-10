@@ -239,7 +239,7 @@ mod tests {
         s.on_gesture(&Gesture::Down(less.center()));
         assert_eq!(s.pressed(), Some(Step::Less));
         let mut hints = Vec::new();
-        s.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints));
+        s.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut hints));
         assert!(hints.iter().any(|u| u.rect == less && u.mode == RefreshMode::Fast));
 
         let at = |c: &crate::gfx::Canvas, x: i32, y: i32| c.gray_data()[y as usize * 600 + x as usize];
@@ -253,7 +253,7 @@ mod tests {
         s.on_gesture(&Gesture::End(less.center()));
         assert_eq!(s.pressed(), None);
         hints.clear();
-        s.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints));
+        s.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut hints));
         assert!(hints.is_empty());
     }
 }

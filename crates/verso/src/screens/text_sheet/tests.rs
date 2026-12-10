@@ -125,13 +125,13 @@ fn fits_all_device_sizes_portrait_and_landscape() {
         for tab in [TAB_TEXT, TAB_FORMAT] {
             sheet.set_tab(tab);
             sheet.draw(
-                &mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()),
+                &mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()),
                 &Typography::default(),
             );
         }
         let fonts: Vec<_> = (0..12).map(|i| FontFace { name: format!("Font {i:02}"), file: None }).collect();
         let mut list = FontList::new(&t, screen, &fonts, FirstFont::Publisher, "Font 01", "", None);
-        list.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
+        list.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
     }
 }
 

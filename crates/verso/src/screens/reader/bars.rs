@@ -179,7 +179,7 @@ mod tests {
         };
         let geometry = layout.geometry(600, 800, t.dpi);
         let (mut text, mut icons) = (TextRenderer::new(), IconRenderer::default());
-        draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut vec![]), layout, &geometry, &data, rtl);
+        draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut vec![]), layout, &geometry, &data, rtl);
         (canvas.gray_data().to_vec(), geometry)
     }
     fn ink(pixels: &[u8], r: Rect) -> usize {
@@ -230,7 +230,13 @@ mod tests {
         let data = BarData { pages: 20, battery, ..BarData::default() };
         let geometry = layout.geometry(w as i32, h as i32, t.dpi);
         let (mut text, mut icons) = (TextRenderer::new(), IconRenderer::default());
-        draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut vec![]), &layout, &geometry, &data, false);
+        draw(
+            &mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut vec![]),
+            &layout,
+            &geometry,
+            &data,
+            false,
+        );
         (canvas.gray_data().to_vec(), geometry.bottom_bar.unwrap())
     }
 
@@ -309,7 +315,7 @@ mod tests {
         let style = BarStyle::page(&t);
         let (mut text, mut icons) = (TextRenderer::new(), IconRenderer::default());
         progress(
-            &mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut vec![]),
+            &mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut vec![]),
             strip,
             true,
             true,

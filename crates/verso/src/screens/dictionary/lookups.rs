@@ -290,7 +290,6 @@ impl Lookup {
         }
     }
     pub fn receive(&mut self, cx: &mut EventCx) {
-        self.l10n = cx.l10n;
         if self.take_reply(cx.theme, false) {
             cx.redraw();
         }

@@ -26,7 +26,7 @@ use crate::store::MAX_DAILY_GOAL_MINS;
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{FILL, INK, INK_FILL, INK2, LINE, PAPER, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
-use crate::ui::widgets::{IconButton, Segment, Segmented, SideLabel, Step, Stepper};
+use crate::ui::widgets::{IconButton, Segmented, SideLabel, Step, Stepper};
 
 const SPANS: [Span; 4] = [Span::Week, Span::Month, Span::Year, Span::AllTime];
 const WEEKDAY_INITIAL_KEYS: [&str; 7] = [
@@ -99,11 +99,6 @@ impl Overview {
         s.show(period);
         s.sync_goals(l10n);
         s
-    }
-
-    pub fn set_l10n(&mut self, l10n: L10n) {
-        self.spans.items = span_labels(l10n).into_iter().map(|s| Segment::Text(s.into_owned())).collect();
-        self.sync_goals(l10n);
     }
 
     /// The picker shows the goal and greys out a side at its limit.

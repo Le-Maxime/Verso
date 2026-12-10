@@ -262,7 +262,7 @@ mod tests {
         let at = |c: &crate::gfx::Canvas| c.gray_data()[130 * 1200 + 900];
         let mut draw = |s: &Slider| {
             let mut hints = Vec::new();
-            s.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &theme, &mut hints));
+            s.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &theme, &mut hints));
             at(&canvas)
         };
         assert_eq!(draw(&s), LINE);
@@ -290,7 +290,7 @@ mod tests {
         assert_eq!(s.on_gesture(&Gesture::Tap(Point::new(837, 130))), Some(SliderEvent::Released(6.0)));
         let (mut canvas, mut text, mut icons) =
             (crate::gfx::Canvas::new(1200, 300), crate::gfx::TextRenderer::new(), crate::gfx::IconRenderer::default());
-        s.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &theme, &mut vec![]));
+        s.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &theme, &mut vec![]));
         let at = |x: usize| canvas.gray_data()[130 * 1200 + x];
         // Value 6/24 fills the right quarter (x = 837..1074), leaving the left unfilled.
         assert_eq!(at(950), INK);

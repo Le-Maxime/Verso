@@ -535,7 +535,7 @@ fn extending_hides_search_controls_offers_passage_actions_on_done_and_restores_t
     let mut icons = IconRenderer::default();
     let mut hints = vec![];
     let mut draw = |r: &mut Reader| {
-        r.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &theme, &mut hints));
+        r.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &theme, &mut hints));
         canvas.gray_data().to_vec()
     };
     let extending = draw(&mut r);

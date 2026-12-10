@@ -230,16 +230,6 @@ impl DownloadsScreen {
 impl Screen for DownloadsScreen {
     fn draw(&mut self, cx: &mut DrawCx) {
         let t = cx.theme;
-        if self.l10n != cx.l10n {
-            self.l10n = cx.l10n;
-            self.top.title = cx.l10n.t("downloads-title").into_owned();
-            for (button, (_, state)) in self.buttons.iter_mut().zip(&self.rows) {
-                button.label = cx
-                    .l10n
-                    .t(if *state == ModuleState::Installed { "downloads-remove" } else { "downloads-install" })
-                    .into_owned();
-            }
-        }
         self.top.draw(cx);
         self.draw_dict_row(cx);
         if let Some(offer) = self.status.update() {
@@ -270,7 +260,6 @@ impl Screen for DownloadsScreen {
     }
 
     fn on_gesture(&mut self, g: Gesture, cx: &mut EventCx) -> Action {
-        self.l10n = cx.l10n;
         cx.redraw();
         if let Some(sheet) = &mut self.sheet {
             match sheet.on_gesture(&g) {
@@ -325,14 +314,12 @@ impl Screen for DownloadsScreen {
 
     /// The update screen closed (cancelled or failed): the list may differ.
     fn on_return(&mut self, cx: &mut EventCx) {
-        self.l10n = cx.l10n;
         self.reload(cx.theme);
         cx.redraw();
     }
 
     /// A check finished.
     fn on_background(&mut self, cx: &mut EventCx) {
-        self.l10n = cx.l10n;
         if self.updates.revision() != self.status.revision {
             self.reload(cx.theme);
             cx.redraw();

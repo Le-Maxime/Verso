@@ -70,7 +70,7 @@ fn styled_lookup_orders_content_and_pages_identically_in_both_orientations() -> 
         let mut icons = IconRenderer::default();
         let draw = |lookup: &mut Lookup, canvas: &mut Canvas, text: &mut TextRenderer, icons: &mut IconRenderer| {
             canvas.fill(crate::ui::theme::PAPER);
-            lookup.draw(&mut DrawCx::new(canvas, text, icons, &t, &mut Vec::new()));
+            lookup.draw(&mut DrawCx::english(canvas, text, icons, &t, &mut Vec::new()));
             let r = lookup.body;
             (r.y..r.bottom())
                 .flat_map(|y| {

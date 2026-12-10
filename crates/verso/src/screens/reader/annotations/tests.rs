@@ -471,12 +471,12 @@ fn the_note_editor_saves_on_submit_hides_its_keyboard_and_fits_short_screens() {
         view.detail(0);
         view.edit_note(NoteTarget::Existing(0), &state, &t);
         let mut canvas = Canvas::new(w as u32, h as u32);
-        view.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()), &state, empty);
+        view.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()), &state, empty);
         let area = view.note.rect();
         assert!(area.h >= 3 * t.body.line_height() as i32, "{w}x{h}: room to type");
         assert!(area.bottom() <= view.keyboard.rect().y, "{w}x{h}: above the keyboard");
         view.input(&TextInput::Dismiss);
-        view.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()), &state, empty);
+        view.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()), &state, empty);
         assert!(view.note.rect().bottom() <= view.save_note.rect().y, "{w}x{h}");
         assert!(view.save_note.rect().h >= t.target, "{w}x{h}");
     }
@@ -522,7 +522,7 @@ fn the_notes_list_mixes_kinds_in_reading_order_filters_them_and_opens_near_the_p
         // (page 6), the highlight that follows the page's bookmarks.
         assert_eq!(view.pager.page, view.list.paging().page_of(4), "{w}x{h}");
         let mut canvas = Canvas::new(w as u32, h as u32);
-        view.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()), &state, empty);
+        view.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()), &state, empty);
         assert_eq!(
             View::new(&t, screen, &state, empty, None, Some(0), &[], false, l10n).pager.page,
             0,
@@ -567,7 +567,11 @@ fn the_notes_list_mixes_kinds_in_reading_order_filters_them_and_opens_near_the_p
     assert_eq!(bare_view.list.rows[0].sub, None);
     bare_view.detail(0);
     let mut canvas = Canvas::new(1072, 1448);
-    bare_view.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()), &no_chapter, pub_book);
+    bare_view.draw(
+        &mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()),
+        &no_chapter,
+        pub_book,
+    );
     assert!(!bare_view.detail_pages[0].starts_with('\n'), "no blank leading line: {:?}", bare_view.detail_pages[0]);
     // The filter, from its segments' taps.
     let tap = |view: &mut View, segment: usize| {
@@ -658,7 +662,7 @@ fn the_details_sheet_picks_a_style_and_on_colour_screens_a_colour_but_not_for_bo
         let mut drawn = |view: &mut View, detail| {
             view.detail(detail);
             let mut canvas = Canvas::with_mode(w as u32, h as u32, mode);
-            view.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()), &state, empty);
+            view.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()), &state, empty);
             canvas.raw().to_vec()
         };
         let (highlight, bookmark) = (drawn(&mut view, 0), drawn(&mut view, 1));

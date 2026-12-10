@@ -1116,7 +1116,7 @@ mod tests {
             bar.set_folded(true);
             bar.place_folded(bottom_bar);
             let (mut text, mut icons) = (TextRenderer::new(), IconRenderer::default());
-            bar.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut vec![]), &session);
+            bar.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut vec![]), &session);
             let pixels = canvas.gray_data();
             let ink = |r: Rect| {
                 (r.y..r.bottom())

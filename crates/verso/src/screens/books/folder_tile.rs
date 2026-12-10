@@ -346,7 +346,7 @@ mod tests {
         let mut icons = crate::gfx::IconRenderer::default();
         let mut cache = Thumbnails::default();
         draw(
-            &mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()),
+            &mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()),
             FolderPreview::Stack,
             &[&b],
             1,

@@ -38,7 +38,7 @@ use crate::store::{BookStateIds, Store};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK2, INK3, LINE, Theme};
 use crate::ui::widget::DrawCx;
-use crate::ui::widgets::{Segment, Segmented, TopBar};
+use crate::ui::widgets::{Segmented, TopBar};
 use books::BooksTab;
 use calendar::Calendar;
 use overview::Overview;
@@ -261,17 +261,6 @@ impl StatsScreen {
         Self::with_history_l10n(t, screen, store, waker, loaded, today, l10n)
     }
 
-    fn sync_l10n(&mut self, l10n: L10n) {
-        if self.l10n == l10n {
-            return;
-        }
-        self.l10n = l10n;
-        self.top_bar.title = l10n.t("stats-title").into_owned();
-        self.tabs.items = Tab::labels(l10n).into_iter().map(|s| Segment::Text(s.into_owned())).collect();
-        self.overview.set_l10n(l10n);
-        self.books.set_l10n(l10n);
-    }
-
     /// Still waiting for the first read: nothing to show yet.
     fn opening(&self) -> bool {
         self.loading.as_ref().is_some_and(|l| l.opening)
@@ -358,7 +347,6 @@ impl Screen for StatsScreen {
     }
 
     fn draw(&mut self, cx: &mut DrawCx) {
-        self.sync_l10n(cx.l10n);
         self.top_bar.draw(cx);
         self.tabs.draw(cx);
         if self.opening() {
@@ -376,7 +364,6 @@ impl Screen for StatsScreen {
     }
 
     fn on_gesture(&mut self, g: Gesture, cx: &mut EventCx) -> Action {
-        self.sync_l10n(cx.l10n);
         cx.redraw();
         let empty = self.history.is_empty() || self.opening();
         // An open sheet takes every touch.
@@ -438,7 +425,6 @@ impl Screen for StatsScreen {
     }
 
     fn on_tick(&mut self, cx: &mut EventCx) -> Action {
-        self.sync_l10n(cx.l10n);
         if self.overview.on_tick(cx.now, cx.l10n) {
             cx.redraw();
         }

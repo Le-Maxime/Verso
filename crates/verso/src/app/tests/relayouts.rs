@@ -67,6 +67,42 @@ fn an_interface_font_change_saves_and_rebuilds_the_screens_at_the_same_size() {
 }
 
 #[test]
+fn a_language_change_rebuilds_once_after_the_exit_prompt_and_drops_the_old_toast() {
+    struct Still;
+    impl Screen for Still {
+        fn draw(&mut self, _: &mut DrawCx) {}
+        fn on_gesture(&mut self, _: Gesture, _: &mut EventCx) -> Action {
+            Action::None
+        }
+    }
+    let info =
+        DeviceInfo { name: "test".into(), width: 600, height: 800, dpi: 150, color: crate::gfx::ColorMode::Gray8 };
+    let mut app = App::new(&info, Theme::for_dpi(150), Box::new(Still));
+    let dir = tempfile::tempdir().unwrap();
+    let store = crate::store::Store::at(dir.path().to_path_buf());
+    let net = std::sync::Arc::new(crate::screens::top_drawer::tests::FakeNet::new(false, false));
+    let waker = crate::platform::Waker::new(|| {});
+    app.set_services(Services { store: store.clone(), waker, net: net.clone(), wifi: net.keeper() });
+    let (english, russian) = (crate::i18n::L10n::english(), crate::i18n::locale("ru"));
+    assert_eq!(app.l10n, english);
+    app.frame();
+    // Saved again unchanged, or switched back before the rebuild: no rebuild.
+    app.apply(Action::Language);
+    assert!(app.prepare_rebuild().is_none());
+    store.update_settings(|s| s.language = "ru".into()).unwrap();
+    app.apply(Action::Language);
+    app.show_exit_prompt(false);
+    assert!(app.prepare_rebuild().is_none(), "the exit prompt isn't rebuilt: wait for it");
+    assert_eq!(app.l10n, english);
+    app.exit_prompt = None;
+    app.toast = Some(Toast::new("Saved", None, Instant::now()));
+    assert_eq!(app.prepare_rebuild(), Some(RelayoutState::default()));
+    assert_eq!(app.l10n, russian, "the screens about to be built and the app agree");
+    assert!(app.toast.is_none(), "a toast in the old language goes");
+    assert!(app.prepare_rebuild().is_none(), "one rebuild");
+}
+
+#[test]
 fn a_color_device_draws_on_a_color_canvas_through_relayout() {
     struct Square;
     impl Screen for Square {

@@ -199,7 +199,7 @@ mod tests {
             canvas.fill(PAPER);
             let (mut text, mut icons, mut hints) = (TextRenderer::new(), IconRenderer::default(), Vec::new());
             busy.draw_notice(
-                &mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints),
+                &mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut hints),
                 "Opening book",
                 area,
             );

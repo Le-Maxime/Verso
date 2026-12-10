@@ -62,7 +62,6 @@ impl Books {
         let mut started_scan = false;
         self.settings_seen = saves;
         self.prelayout_due = true;
-        self.l10n = self.store.l10n();
         let settings = self.store.settings();
         let mode = settings.folder_preview;
         if mode != self.folder_preview {

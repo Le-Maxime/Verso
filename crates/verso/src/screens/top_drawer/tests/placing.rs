@@ -211,6 +211,7 @@ fn in_book_drawer_header_geometry_and_actions_in_portrait_landscape_and_small() 
             LEGACY_DRAWER_TILES.to_vec(),
             book(),
             Instant::now(),
+            crate::i18n::L10n::english(),
         );
         check_layout(&t, d.layout(), screen);
         let head_mm = mm(&t, d.layout().status.h);
@@ -236,7 +237,7 @@ fn in_book_drawer_header_geometry_and_actions_in_portrait_landscape_and_small() 
         // Drawing succeeds cleanly with book header, battery, clock, and SSH subline.
         let mut canvas = Canvas::new(screen.w as u32, screen.h as u32);
         let (mut text, mut icons, mut hints) = (TextRenderer::new(), IconRenderer::default(), Vec::new());
-        let mut cx = DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints);
+        let mut cx = DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut hints);
         cx.battery = Some(crate::platform::Battery { percent: 82, charging: false });
         d.draw(&mut cx);
     }
@@ -253,6 +254,7 @@ fn in_book_drawer_header_geometry_and_actions_in_portrait_landscape_and_small() 
         LEGACY_DRAWER_TILES.to_vec(),
         Some(TopDrawerBook { title: "Saga 12".into(), searchable: false }),
         Instant::now(),
+        crate::i18n::L10n::english(),
     );
     assert!(comic.back_rect().is_some() && comic.search_rect().is_none());
     // Home/Library drawer has no back/search buttons.
@@ -285,6 +287,7 @@ fn tile_labels_fit_across_devices() {
             LEGACY_DRAWER_TILES.to_vec(),
             None,
             Instant::now(),
+            crate::i18n::L10n::english(),
         );
         let title_style = t.small.weight(Weight::SemiBold);
         let sub_style = t.caption;

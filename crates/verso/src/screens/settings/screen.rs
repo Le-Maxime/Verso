@@ -415,7 +415,7 @@ pub(super) mod tests {
         use crate::gfx::{Canvas, IconRenderer};
         let (mut canvas, mut text, mut icons) =
             (Canvas::new(screen.w as u32, screen.h as u32), TextRenderer::new(), IconRenderer::default());
-        s.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, t, &mut vec![]));
+        s.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, t, &mut vec![]));
         canvas
     }
 

@@ -56,6 +56,7 @@ fn drawer(net: NetState) -> (Theme, TopDrawer) {
         LEGACY_DRAWER_TILES.to_vec(),
         None,
         Instant::now(),
+        crate::i18n::L10n::english(),
     );
     (t, d)
 }

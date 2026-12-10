@@ -15,7 +15,7 @@ fn bars_take_the_clock_and_battery_only_on_reader_redraws() {
     let (mut canvas, mut text, mut icons) = (Canvas::new(600, 800), TextRenderer::new(), IconRenderer::default());
     let mut draw = |r: &mut Reader, percent| {
         let mut hints = vec![];
-        let mut cx = DrawCx::new(&mut canvas, &mut text, &mut icons, &theme, &mut hints);
+        let mut cx = DrawCx::english(&mut canvas, &mut text, &mut icons, &theme, &mut hints);
         cx.battery = Some(Battery { percent, charging: false });
         r.draw(&mut cx);
     };
@@ -551,7 +551,7 @@ fn dark_mode_switch_renders_paper_on_timeout_keeps_position_and_handles_stale_re
     let (mut text, mut icons, mut hints) =
         (crate::gfx::TextRenderer::new(), crate::gfx::IconRenderer::default(), Vec::new());
     {
-        let mut cx = DrawCx::new(&mut canvas, &mut text, &mut icons, &theme, &mut hints);
+        let mut cx = DrawCx::english(&mut canvas, &mut text, &mut icons, &theme, &mut hints);
         r.draw(&mut cx);
     }
     assert_eq!(canvas.gray_data()[100 * 600 + 100], crate::ui::theme::PAPER, "timeout shows paper, not old page");
@@ -731,7 +731,7 @@ fn slow_book_open_animates_dots_after_five_seconds_and_stops_on_page_or_error() 
     assert_eq!(r.deadline(), Some(anim_start + Duration::from_secs(1)));
     let mut canvas = Canvas::new(600, 800);
     let (mut text, mut icons, mut hints) = (TextRenderer::new(), IconRenderer::default(), Vec::new());
-    r.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &theme, &mut hints));
+    r.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &theme, &mut hints));
     assert_eq!(hints.len(), 1);
     assert_eq!(hints[0].mode, RefreshMode::Fast);
 

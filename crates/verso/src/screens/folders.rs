@@ -288,7 +288,6 @@ impl Screen for FolderPicker {
             return Action::None;
         }
         if self.add.on_gesture(&g) {
-            self.l10n = cx.l10n;
             return match self.target.add(&self.current, cx.l10n) {
                 Ok(toast) => {
                     cx.toast(toast, None);

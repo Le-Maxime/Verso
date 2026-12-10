@@ -34,7 +34,7 @@ fn picker_pages_only_matches_switches_sets_and_preserves_pages_on_final_counts()
         let mut text = TextRenderer::new();
         let mut canvas = Canvas::new(w as u32, h as u32);
         let mut icons = IconRenderer::default();
-        lookup.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut vec![]));
+        lookup.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut vec![]));
         while lookup.paginating() {
             lookup.on_idle(&mut text);
         }

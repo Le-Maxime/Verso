@@ -25,7 +25,7 @@ fn jumps_offer_one_tap_back_until_the_next_page_turn() {
     let (mut canvas, mut text, mut icons) = (Canvas::new(600, 800), TextRenderer::new(), IconRenderer::default());
     let mut draw = |r: &mut Reader| {
         let mut hints = vec![];
-        r.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &theme, &mut hints));
+        r.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &theme, &mut hints));
         r.back_rect
     };
     // The book thread locates the latest jump and sends its page.
@@ -148,7 +148,7 @@ fn a_footnote_marker_opens_its_note_and_other_links_jump() {
     assert_eq!(r.target, 3, "the reading position stays");
     let (mut canvas, mut text, mut icons) = (Canvas::new(600, 800), TextRenderer::new(), IconRenderer::default());
     let mut hints = vec![];
-    r.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &theme, &mut hints));
+    r.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &theme, &mut hints));
 
     // Go to note jumps there and offers the way back.
     let Overlay::Footnote(sheet) = &r.overlay else { unreachable!() };

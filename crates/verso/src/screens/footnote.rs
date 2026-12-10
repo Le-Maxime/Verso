@@ -148,7 +148,7 @@ mod tests {
         let mut f = Footnote::new(&note, Position("p".into()), &t, screen, Rect::default(), l10n);
         let full = f.view.sheet.rect();
         let mut hints = vec![];
-        f.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints));
+        f.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut hints));
         assert!(
             f.view.sheet.rect().h < full.h / 2 && f.view.sheet.rect().bottom() == screen.bottom(),
             "{:?}",
@@ -157,7 +157,7 @@ mod tests {
         assert!(f.go_rect().bottom() <= screen.bottom() && f.view.text.body().bottom() <= f.go_rect().y);
         let long = Note { label: "1".into(), html: "<p>A long note sentence goes on.</p>".repeat(300) };
         let mut f = Footnote::new(&long, Position("p".into()), &t, screen, Rect::default(), l10n);
-        f.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints));
+        f.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut hints));
         assert_eq!(f.view.sheet.rect(), full, "a long note keeps the tall sheet");
         assert!(f.view.text.pager.pages > 1);
         assert!(

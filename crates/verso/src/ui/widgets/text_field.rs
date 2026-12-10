@@ -156,10 +156,10 @@ mod tests {
         let mut icons = IconRenderer::default();
         let mut unfocused = Canvas::new(w, h);
         f.focused = false;
-        f.draw(&mut DrawCx::new(&mut unfocused, text, &mut icons, t, &mut Vec::new()));
+        f.draw(&mut DrawCx::english(&mut unfocused, text, &mut icons, t, &mut Vec::new()));
         let mut focused = Canvas::new(w, h);
         f.focused = true;
-        f.draw(&mut DrawCx::new(&mut focused, text, &mut icons, t, &mut Vec::new()));
+        f.draw(&mut DrawCx::english(&mut focused, text, &mut icons, t, &mut Vec::new()));
 
         let mut u_gray = vec![0u8; (w * h) as usize];
         let mut f_gray = vec![0u8; (w * h) as usize];

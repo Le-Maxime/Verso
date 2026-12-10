@@ -535,14 +535,6 @@ fn draw_qr(cx: &mut DrawCx, rect: Rect, qr: &qrcode::QrCode) {
 
 impl Screen for TransferScreen {
     fn draw(&mut self, cx: &mut DrawCx) {
-        if self.l10n != cx.l10n {
-            self.l10n = cx.l10n;
-            self.top.title = cx.l10n.t("wifi-transfer").into_owned();
-            if !self.closing {
-                self.done.label = cx.l10n.t("action-done").into_owned();
-            }
-            self.sync();
-        }
         self.top.draw(cx);
         match self.message(cx.l10n) {
             None => self.draw_ready(cx),
@@ -562,7 +554,6 @@ impl Screen for TransferScreen {
         if self.closing {
             return Action::None;
         }
-        self.l10n = cx.l10n;
         cx.redraw();
         if let Some(sheet) = &mut self.restart_sheet {
             match sheet.on_gesture(&g) {
@@ -672,7 +663,6 @@ impl Screen for TransferScreen {
     /// with nothing more saved (`Store::freeze`), so it reads the edits when
     /// the launcher starts it again.
     fn run_pending_work(&mut self, cx: &mut EventCx) -> Action {
-        self.l10n = cx.l10n;
         // A Files tab delete notes its live-data edit only once it ends,
         // which can be as the session closes, after Done looked.
         self.session.close();
@@ -1074,14 +1064,14 @@ mod tests {
 
         let mut light = Canvas::new(420, 420);
         light.fill(PAPER);
-        draw_qr(&mut DrawCx::new(&mut light, &mut text, &mut icons, &theme, &mut hints), rect, &qr);
+        draw_qr(&mut DrawCx::english(&mut light, &mut text, &mut icons, &theme, &mut hints), rect, &qr);
         // Light mode draws no plate: quiet zone outside modules remains PAPER.
         assert_eq!(light.gray_data()[40 * 420 + 40], PAPER);
 
         let mut dark = Canvas::new(420, 420);
         dark.set_dark(true);
         dark.fill(PAPER);
-        draw_qr(&mut DrawCx::new(&mut dark, &mut text, &mut icons, &theme, &mut hints), rect, &qr);
+        draw_qr(&mut DrawCx::english(&mut dark, &mut text, &mut icons, &theme, &mut hints), rect, &qr);
 
         let module = (rect.w.min(rect.h) / (n + 8)).max(1);
         let x0 = rect.x + (rect.w - module * n) / 2;

@@ -121,7 +121,9 @@ pub struct App {
     orientation_request: Option<Orientation>,
     /// A saved interface font to apply; see `prepare_rebuild`.
     ui_font_request: Option<Option<crate::store::UiFont>>,
+    /// A saved language to show; see `prepare_rebuild`.
     language_request: bool,
+    /// The language the screens were built in (`Store::l10n` when they were).
     l10n: crate::i18n::L10n,
     /// Auto-rotate's latest turn, waiting while a finger is down or a book
     /// is being laid out.
@@ -217,11 +219,6 @@ impl App {
     pub fn set_services(&mut self, services: Services) {
         self.l10n = services.store.l10n();
         self.services = Some(services);
-    }
-
-    /// Sets the active localization bundle (overridden when [`set_services`] runs).
-    pub fn set_l10n(&mut self, l10n: crate::i18n::L10n) {
-        self.l10n = l10n;
     }
 
     /// The orientation the canvas is drawn in (set at startup or by `relayout`).
@@ -333,15 +330,28 @@ impl App {
             return None;
         }
         (self.orientation_request, self.turn) = (None, None);
+        // The new screens read the saved language (see `prepare_rebuild`).
+        self.take_language();
         Some((orientation, state))
     }
 
-    /// Saves the screens and applies a saved interface font (a screen
-    /// returned `Action::UiFont`), with what they showed so `rebuild` can
-    /// build the same in the new font. A failed save leaves it pending like
-    /// `prepare_orientation`.
+    /// Saves the screens and applies a saved interface font or language (a
+    /// screen returned `Action::UiFont` or `Action::Language`), with what
+    /// they showed so `rebuild` can build the same in the new font or
+    /// language. A failed save leaves it pending like `prepare_orientation`.
+    ///
+    /// This is the only place the shown language changes: screens take it
+    /// when they're built and never re-sync it. A language change waits
+    /// while the exit prompt or a notice is up (they aren't rebuilt), and
+    /// drops a toast already shown in the old language.
     pub fn prepare_rebuild(&mut self) -> Option<RelayoutState> {
-        if self.relayout_blocked || (self.ui_font_request.is_none() && !self.language_request) {
+        let saved = self.services.as_ref().map_or(self.l10n, |s| s.store.l10n());
+        if self.language_request && saved == self.l10n {
+            // Switched back before the rebuild, or saved again unchanged.
+            self.language_request = false;
+        }
+        let language_waits = self.language_request && (self.exit_prompt.is_some() || !self.notices.is_empty());
+        if self.relayout_blocked || language_waits || (self.ui_font_request.is_none() && !self.language_request) {
             return None;
         }
         let state = self.relayout_state();
@@ -352,13 +362,24 @@ impl App {
         if let Some(font) = self.ui_font_request.take() {
             self.set_ui_font(font.as_ref());
         }
-        if self.language_request {
-            if let Some(services) = &self.services {
-                self.l10n = services.store.l10n();
-            }
-            self.language_request = false;
-        }
+        self.take_language();
         Some(state)
+    }
+
+    /// Shows the saved language from here on, for the screens about to be
+    /// built in it; a toast in the old language goes.
+    fn take_language(&mut self) {
+        if !std::mem::take(&mut self.language_request) {
+            return;
+        }
+        if let Some(services) = &self.services {
+            let saved = services.store.l10n();
+            if saved != self.l10n {
+                log::info!("interface language: {}", saved.code());
+                self.l10n = saved;
+                self.toast = None;
+            }
+        }
     }
 
     /// A held auto-rotate turn may happen now. The exit prompt and notices
@@ -685,8 +706,8 @@ impl App {
         self.text.trim_glyphs();
         let shot;
         {
-            let mut cx = DrawCx::new(&mut self.canvas, &mut self.text, &mut self.icons, &self.theme, &mut hints)
-                .with_l10n(self.l10n);
+            let mut cx =
+                DrawCx::new(&mut self.canvas, &mut self.text, &mut self.icons, &self.theme, self.l10n, &mut hints);
             cx.battery = self.battery;
             if let Some(screen) = self.stack.last_mut() {
                 screen.draw(&mut cx);
@@ -1193,7 +1214,7 @@ impl App {
         let top = bounds.y + (bounds.h - title_h - gap - authors_h).max(0) / 2;
         let x = bounds.x + (bounds.w - w) / 2;
         let mut hints = Vec::new();
-        let mut cx = DrawCx::new(&mut self.canvas, &mut self.text, &mut self.icons, t, &mut hints);
+        let mut cx = DrawCx::new(&mut self.canvas, &mut self.text, &mut self.icons, t, self.l10n, &mut hints);
         cx.paragraph(title, title_style, Rect::new(x, top, w, title_h), HAlign::Center);
         if !authors.is_empty() {
             cx.paragraph(authors, authors_style, Rect::new(x, top + title_h + gap, w, authors_h), HAlign::Center);

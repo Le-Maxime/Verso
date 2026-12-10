@@ -79,7 +79,7 @@ key, a worker's news, a tick), not on every draw.
      transfer firewall), rollback recording and the update check if one is due.
    - Handle quit (`app.on_quit()`, which may refuse exit if a durable save fails),
      live orientation changes (`prepare_orientation` → drop old stack → rebuild
-     via `RelayoutState`; a changed `ui_font` takes the same path with `Full`, and
+     via `RelayoutState`; a changed `ui_font` or language takes the same path with `Full`, and
      `Screen::take_reader` carries the open book through without laying it out
      again), and two-step pending work (runs after a "please wait"
      frame reaches the screen).
@@ -410,6 +410,10 @@ and Verso exits with `EXIT_RESTART` (87) for the launcher to relaunch cleanly.
   stays stable across runs; omitting a font invalidates every cached `.cr3`.
 - **Prelayout coordination:** always call `prelayout.before_open(&engine)` (kill
   child + `verso_cre_cache_reload()` once a run started its engine) before opening a book.
+- **One interface language:** screens take `Store::l10n()` when built and
+  never re-sync it; `DrawCx` and `EventCx` carry `App`'s same handle. A
+  change (`Action::Language`) is applied only in `App::prepare_rebuild`,
+  which rebuilds every screen, as for the interface font.
 - **No `Store` self-cycles:** worker clones strip `dictionary_service` and
   `library_worker` handles (`Store::dictionary_context`, `Store::library_worker`).
 - **Sort keys are built once** per index or sort change (`library::sort::Keys`;

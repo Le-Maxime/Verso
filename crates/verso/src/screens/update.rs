@@ -394,7 +394,6 @@ fn megabytes_done(done: u64) -> String {
 impl Screen for UpdateScreen {
     fn draw(&mut self, cx: &mut DrawCx) {
         let t = cx.theme;
-        self.l10n = cx.l10n;
         self.top.draw(cx);
         let (heading, line, progress) = self.progress();
         let b = self.body;
@@ -858,7 +857,7 @@ mod tests {
             let (t, screen) = (Theme::for_dpi(dpi), Rect::new(0, 0, w, h));
             let mut canvas = Canvas::new(w as u32, h as u32);
             let mut draw =
-                |o: &mut OfferSheet| o.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut vec![]));
+                |o: &mut OfferSheet| o.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut vec![]));
             let mut short = OfferSheet::new(&t, screen, sample_offer("Faster page turns."), l10n);
             let (before, sheet_h) = (short.notes.body(), short.sheet.rect().h);
             draw(&mut short);

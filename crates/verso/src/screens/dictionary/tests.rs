@@ -289,7 +289,13 @@ fn capture(lookup: &mut Lookup, t: &Theme, screen: Rect, name: &str) {
     fs::create_dir_all(&folder).unwrap();
     let mut canvas = Canvas::new(screen.w as u32, screen.h as u32);
     canvas.fill(crate::ui::theme::PAPER);
-    lookup.draw(&mut DrawCx::new(&mut canvas, &mut TextRenderer::new(), &mut IconRenderer::default(), t, &mut vec![]));
+    lookup.draw(&mut DrawCx::english(
+        &mut canvas,
+        &mut TextRenderer::new(),
+        &mut IconRenderer::default(),
+        t,
+        &mut vec![],
+    ));
     image::save_buffer(
         folder.join(format!("{}x{}-{name}.png", screen.w, screen.h)),
         canvas.gray_data(),
@@ -305,6 +311,6 @@ fn draw_hints(lookup: &mut Lookup, t: &Theme, screen: Rect, text: &mut TextRende
     let mut canvas = Canvas::new(screen.w as u32, screen.h as u32);
     canvas.fill(crate::ui::theme::PAPER);
     let mut hints = vec![];
-    lookup.draw(&mut DrawCx::new(&mut canvas, text, &mut IconRenderer::default(), t, &mut hints));
+    lookup.draw(&mut DrawCx::english(&mut canvas, text, &mut IconRenderer::default(), t, &mut hints));
     hints
 }

@@ -16,6 +16,7 @@ impl TopDrawer {
         tiles: Vec<Tile>,
         book: Option<TopDrawerBook>,
         now: Instant,
+        l10n: L10n,
     ) -> Self {
         let mut drawer = Self {
             range,
@@ -31,7 +32,7 @@ impl TopDrawer {
             light: None,
             warmth: None,
             tiles: Vec::new(),
-            rotation: RotationPanel::new(t, Rect::default(), orientation, None, L10n::default()),
+            rotation: RotationPanel::new(t, Rect::default(), orientation, None, l10n),
             rotation_open: false,
             auto_rotate: None,
             page_animation: None,
@@ -41,7 +42,7 @@ impl TopDrawer {
             clock: None,
             clock_due: now,
             outside: false,
-            l10n: L10n::default(),
+            l10n,
             press_net: None,
             ssh_recheck: SshRecheck::new(now),
         };
@@ -77,13 +78,6 @@ impl TopDrawer {
     /// With page buttons: whether they are swapped.
     pub fn with_swap_page_buttons(mut self, t: &Theme, swapped: Option<bool>) -> Self {
         self.swap_page_buttons = swapped;
-        self.place(t);
-        self
-    }
-
-    /// Sets the locale used to lay out and label controls.
-    pub fn with_l10n(mut self, t: &Theme, l10n: L10n) -> Self {
-        self.l10n = l10n;
         self.place(t);
         self
     }

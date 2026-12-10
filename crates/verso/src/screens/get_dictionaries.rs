@@ -468,13 +468,6 @@ impl Screen for GetDictionaries {
 
     fn draw(&mut self, cx: &mut DrawCx) {
         let t = cx.theme;
-        if self.l10n != cx.l10n {
-            self.l10n = cx.l10n;
-            self.top.title = cx.l10n.t("lookup-get-dictionaries").into_owned();
-            self.field.placeholder = cx.l10n.t("get-dicts-search-placeholder");
-            self.keyboard.set_submit(cx.l10n.t("action-done"));
-            self.place(t);
-        }
         self.top.draw(cx);
         self.field.draw(cx);
         self.list.draw(cx);
@@ -533,7 +526,6 @@ impl Screen for GetDictionaries {
     }
 
     fn on_gesture(&mut self, g: Gesture, cx: &mut EventCx) -> Action {
-        self.l10n = cx.l10n;
         cx.redraw();
         let t = cx.theme;
         if let Some(open) = &mut self.sheet {
@@ -585,7 +577,6 @@ impl Screen for GetDictionaries {
     }
 
     fn on_text_input(&mut self, input: &TextInput, cx: &mut EventCx) -> bool {
-        self.l10n = cx.l10n;
         if !self.field.focused {
             return false;
         }
@@ -598,7 +589,6 @@ impl Screen for GetDictionaries {
     }
 
     fn on_tick(&mut self, cx: &mut EventCx) -> Action {
-        self.l10n = cx.l10n;
         if self.debounce_at.is_some_and(|at| cx.now >= at) {
             self.apply(cx.theme);
             cx.redraw();
@@ -607,7 +597,6 @@ impl Screen for GetDictionaries {
     }
 
     fn on_background(&mut self, cx: &mut EventCx) {
-        self.l10n = cx.l10n;
         if self.receive_languages(cx.theme) {
             cx.redraw();
         }

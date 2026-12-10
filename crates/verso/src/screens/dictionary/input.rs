@@ -55,7 +55,6 @@ impl Lookup {
     }
     /// All gestures are consumed by the reader while this overlay is open.
     pub fn on_gesture(&mut self, g: &Gesture, cx: &mut EventCx) -> Option<LookupEvent> {
-        self.l10n = cx.l10n;
         let was_outside = !self.keyboard.visible && !self.sheet.rect().contains(g.pos());
         self.place(cx.theme);
         let event = self.gesture(g, cx);

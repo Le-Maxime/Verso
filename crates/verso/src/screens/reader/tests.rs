@@ -108,7 +108,7 @@ fn draw_reader(r: &mut Reader, theme: &Theme) {
     use crate::gfx::{Canvas, IconRenderer, TextRenderer};
     let (mut canvas, mut text, mut icons) = (Canvas::new(600, 800), TextRenderer::new(), IconRenderer::default());
     let mut hints = vec![];
-    r.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, theme, &mut hints));
+    r.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, theme, &mut hints));
 }
 
 fn tap_at(r: &mut Reader, theme: &Theme, p: crate::geom::Point) {

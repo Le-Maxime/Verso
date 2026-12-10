@@ -129,7 +129,6 @@ impl Screen for Books {
         !self.overlay_open() && self.search.is_none() && self.selection.is_none() && self.carry.is_none()
     }
     fn draw(&mut self, cx: &mut DrawCx) {
-        self.l10n = cx.l10n;
         if let Some(reader) = &mut self.reader {
             reader.draw(cx);
             return;
@@ -452,7 +451,6 @@ impl Screen for Books {
     /// Page buttons turn an open book's pages; in the library they page the
     /// browsing grid or a details sheet as a swipe would.
     fn on_key(&mut self, key: crate::platform::KeyAction, cx: &mut EventCx) -> Action {
-        self.l10n = cx.l10n;
         self.last_input = cx.now;
         if let Some(reader) = &mut self.reader {
             return reader.on_key(key, cx);
@@ -479,7 +477,6 @@ impl Screen for Books {
         Action::None
     }
     fn on_text_input(&mut self, input: &TextInput, cx: &mut EventCx) -> bool {
-        self.l10n = cx.l10n;
         if let Some(reader) = &mut self.reader {
             return reader.on_text_input(input, cx);
         }
@@ -526,7 +523,6 @@ impl Screen for Books {
             && matches!(&self.overlay, Some(Overlay::Confirm(c)) if c.working)
     }
     fn run_pending_work(&mut self, cx: &mut EventCx) -> Action {
-        self.l10n = cx.l10n;
         if !self.pending_deletes.is_empty() || !self.pending_marks.is_empty() {
             return Action::None;
         }
@@ -564,7 +560,6 @@ impl Screen for Books {
         self.reader.as_mut().is_some_and(|r| r.on_idle(text))
     }
     fn on_tick(&mut self, cx: &mut EventCx) -> Action {
-        self.l10n = cx.l10n;
         if let Some(error) = self.navigation_error.take() {
             cx.toast(error, None);
         }
@@ -594,7 +589,6 @@ impl Screen for Books {
         self.reader.as_ref().and_then(Screen::top_drawer_book)
     }
     fn on_top_drawer_book(&mut self, action: TopDrawerBookAction, cx: &mut EventCx) -> Action {
-        self.l10n = cx.l10n;
         if let Some(reader) = &mut self.reader {
             match reader.on_top_drawer_book(action, cx) {
                 Action::Pop => self.returned(cx),
@@ -612,7 +606,6 @@ impl Screen for Books {
     /// Back from Settings or Wi-Fi transfer: take in the KOReader import's
     /// states, and leave a book whose file the transfer deleted.
     fn on_return(&mut self, cx: &mut EventCx) {
-        self.l10n = cx.l10n;
         self.reload_bulk_states(cx);
         self.reload_stats_card();
         while let Some(result) = self.library.take_mark_finished() {
@@ -634,7 +627,6 @@ impl Screen for Books {
         cx.toast(cx.l10n.t("library-open-book-removed"), None);
     }
     fn on_background(&mut self, cx: &mut EventCx) {
-        self.l10n = cx.l10n;
         if let Some(e) = self.navigation_writer.errors().last() {
             self.navigation_failed(e);
         }
@@ -819,7 +811,6 @@ impl Screen for Books {
         }
     }
     fn set_dark(&mut self, dark: bool, cx: &mut EventCx) {
-        self.l10n = cx.l10n;
         self.worker.set_dark(dark);
         if let Some(reader) = &mut self.reader {
             reader.set_dark(dark, cx);

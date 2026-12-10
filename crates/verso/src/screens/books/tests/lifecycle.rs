@@ -791,7 +791,7 @@ fn a_missing_library_folder_offers_choose_folders_until_it_returns() -> anyhow::
     with_cx(&t, screen, |cx| books.open_library(cx));
     assert!(books.missing_shown() && !books.new_folder.enabled);
     let (mut canvas, mut text, mut icons) = renderers(screen.w, screen.h);
-    books.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
+    books.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
     let choose = books.home_view.folders.rect();
     assert!(choose.y > books.grid.rect().y, "Choose folders sits under the message");
     with_cx(&t, screen, |cx| {
@@ -905,7 +905,7 @@ fn finding_notices_animate_dots_after_five_seconds_and_stop_when_done() -> anyho
     // Drawing Home's Finding notice hints RefreshMode::Fast on the dot slot.
     let (mut canvas, mut text, mut icons) = renderers(screen.w, screen.h);
     let mut hints = Vec::new();
-    books.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints));
+    books.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut hints));
     assert!(hints.iter().any(|h| h.mode == RefreshMode::Fast));
 
     // Switching to empty Library while still scanning keeps animating dots and draws Fast hint.
@@ -914,7 +914,7 @@ fn finding_notices_animate_dots_after_five_seconds_and_stop_when_done() -> anyho
     assert!(tick(&mut books, anim_start + std::time::Duration::from_secs(1)));
     assert_eq!(books.scanning_dots.dots(), "..");
     hints.clear();
-    books.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints));
+    books.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut hints));
     assert!(hints.iter().any(|h| h.mode == RefreshMode::Fast));
 
     // Once scanning finishes, the finding notice and its timer stop.

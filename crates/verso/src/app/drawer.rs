@@ -128,6 +128,7 @@ impl App {
                 tiles,
                 book,
                 now,
+                self.l10n,
             )
             .with_auto_rotate(&self.theme, services.store.has_accelerometer().then_some(self.auto_rotate))
             .with_page_animation(&self.theme, services.store.has_page_animation().then_some(settings.page_animation))
@@ -135,8 +136,7 @@ impl App {
                 &self.theme,
                 services.store.has_page_buttons().then_some(settings.swap_page_buttons),
             )
-            .with_sync(&self.theme, settings.progress_sync.on)
-            .with_l10n(&self.theme, self.l10n),
+            .with_sync(&self.theme, settings.progress_sync.on),
         );
         self.needs_redraw = true;
     }
