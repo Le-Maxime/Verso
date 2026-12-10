@@ -675,14 +675,37 @@ impl Reader {
             None => crate::gfx::script_for_language(&self.book_language()).is_some_and(crate::gfx::is_rtl_script),
         }
     }
-    /// The interface font changed and this reader was kept through the
-    /// rebuild: its sheets and menus were placed in the old font, so they
-    /// close. The page and its layout stay.
-    pub fn interface_changed(&mut self) {
+    /// The interface font or language changed and this reader was kept
+    /// through the rebuild: its sheets and menus were placed in the old font,
+    /// so they close. The page and its layout stay. The bars still up are
+    /// built again, and the notes' messages take the new language.
+    pub fn interface_changed(&mut self, t: &Theme) {
         if self.trying_text() {
             self.close_text();
         }
         self.overlay = Overlay::None;
+        let l10n = self.store.l10n();
+        self.annotations.l10n = l10n;
+        if let Some(bar) = &mut self.search_bar {
+            let folded = bar.folded();
+            *bar = SearchBar::new(t, self.screen, l10n);
+            bar.set_folded(folded);
+        }
+        if let Some(bar) = &mut self.extension {
+            *bar = annotations::ExtendBar::new(t, self.screen, l10n);
+        }
+    }
+    /// For the rebuild test in `books/tests`: shows the search bar, as a
+    /// hit opened from search does.
+    #[cfg(test)]
+    pub(crate) fn show_search_bar(&mut self, t: &Theme) {
+        self.search_bar = Some(SearchBar::new(t, self.screen, self.store.l10n()));
+    }
+    /// The language of the notes' messages, and the search bar's Results
+    /// label when the bar is up.
+    #[cfg(test)]
+    pub(crate) fn kept_text(&self) -> (L10n, Option<String>) {
+        (self.annotations.l10n, self.search_bar.as_ref().map(|b| b.results_label().to_owned()))
     }
     /// What to show after this reader closed: Home, the Library or the next
     /// book. Asked once, by the screen that opened the book.

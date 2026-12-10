@@ -756,6 +756,11 @@ impl SearchBar {
     }
 
     #[cfg(test)]
+    pub fn results_label(&self) -> &str {
+        &self.results.label
+    }
+
+    #[cfg(test)]
     pub fn fold_button(&self) -> Rect {
         self.fold.rect()
     }

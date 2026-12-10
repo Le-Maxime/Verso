@@ -133,8 +133,9 @@ fn turning_the_screen_keeps_home_library_page_open_book_and_settings() -> anyhow
     assert_eq!(after, RelayoutState { book_generation: state.book_generation + 1, ..state });
     drop(stack);
 
-    // An interface font change rebuilds onto the same Settings page and
-    // keeps the open book's reader: nothing is opened or laid out again.
+    // An interface font or language change rebuilds onto the same Settings
+    // page and keeps the open book's reader: nothing is opened or laid out
+    // again, and what the reader keeps up takes the new language.
     let (recording, commands) = Worker::recording_stub();
     let recording = Rc::new(recording);
     let mut books = browsing_books(&t, portrait, recording.clone(), store.clone());
@@ -142,17 +143,21 @@ fn turning_the_screen_keeps_home_library_page_open_book_and_settings() -> anyhow
     let list = crate::screens::settings::open_list(&t, portrait, &env);
     let (display, font) = (PageId::Display.open(&t, portrait, &env), PageId::InterfaceFont.open(&t, portrait, &env));
     let state = snapshot(&[&books, list.as_ref(), display.as_ref(), font.as_ref()]);
+    books.reader.as_mut().unwrap().show_search_bar(&t);
     books.on_quit()?;
     let kept = books.take_reader();
     assert!(kept.is_some() && books.reader.is_none());
     drop((books, list, display, font));
     let _ = commands.try_iter().count();
     let books = Books::with_library(&t, portrait, recording.clone(), store.clone(), Some(LibraryWorker::stub()));
-    let stack = relayout_stack_from(books, &state, &t, store.clone(), recording.waker(), net, kept);
+    store.update_settings(|s| s.language = "ru".into())?;
+    let mut stack = relayout_stack_from(books, &state, &t, store.clone(), recording.waker(), net, kept);
     let after = snapshot(&stack.iter().map(|s| s.as_ref()).collect::<Vec<_>>());
     assert_eq!(after, state, "the same pages and book, in the same generation");
     assert_eq!(after.settings.last(), Some(&SettingsScreen::Page(PageId::InterfaceFont)));
     assert!(!commands.try_iter().any(|c| matches!(c, Command::Open { .. } | Command::Layout { .. })));
+    let reader = stack[0].take_reader().expect("the kept reader").reader;
+    assert_eq!(reader.kept_text(), (crate::i18n::locale("ru"), Some("Результаты".to_owned())));
     drop(stack);
     std::fs::remove_dir_all(root)?;
     Ok(())

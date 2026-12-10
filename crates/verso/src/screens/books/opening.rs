@@ -62,7 +62,7 @@ impl Books {
             self.library.pause(true);
             self.clear_thumbnails();
             self.generation = self.generation.max(reader.generation());
-            reader.interface_changed();
+            reader.interface_changed(t);
             self.reader = Some(reader);
             self.reader_path = Some(path);
             self.fill_reader_next_book();
