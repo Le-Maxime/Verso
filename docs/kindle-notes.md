@@ -60,10 +60,11 @@ behaviour on other models is **(to verify)**.
   but never animates them **(measured)**; another model animates the GLKW16
   one **(reports)**.
 - **Upright `rotate` differs by model (reports):** 0 on Oasis 3, Colorsoft, PW6;
-  3 on PW4, PW5, Basic 3, Basic 5. Amazon's UI on the Oasis turns it when held
-  upside down (seen at launch too), so on the Oasis 3 Verso sets 0 at launch and
-  hands the found value back at exit; elsewhere the launch value is upright. A
-  wake restores the session's value.
+  3 on PW3, PW4, PW5, Voyage, Basic 3, Basic 5, Scribe 2. Amazon's UI turns it
+  with the Kindle and can leave it turned at launch (Oasis 3 held upside down;
+  PW5 left in landscape), so Verso sets the model's `Profile::upright` at launch
+  and hands the found value back at exit. A model without one takes the launch
+  value as upright. A wake restores the session's value.
 - **Waveforms:** monochrome uses `DU` (`Fast`), `GL16` (MTK) / non-flashing
   `GC16` (i.MX; `GL16` is from-white-only) (`Ui`), `REAGL` (`Page`); colour
   `GLRC16`/`GCC16` with `CFA_DEFAULT` **(to verify)**. Full flashes take
