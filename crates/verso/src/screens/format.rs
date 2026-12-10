@@ -60,6 +60,21 @@ const LONG_MONTH_KEYS: [&str; 12] = [
     "month-long-12",
 ];
 
+const GENITIVE_MONTH_KEYS: [&str; 12] = [
+    "month-genitive-1",
+    "month-genitive-2",
+    "month-genitive-3",
+    "month-genitive-4",
+    "month-genitive-5",
+    "month-genitive-6",
+    "month-genitive-7",
+    "month-genitive-8",
+    "month-genitive-9",
+    "month-genitive-10",
+    "month-genitive-11",
+    "month-genitive-12",
+];
+
 /// Browse view label (`Folders`, `All books`, `Authors`, ...).
 pub fn browse_label(browse: Browse, l10n: L10n) -> Cow<'static, str> {
     let key = match browse {
@@ -215,10 +230,17 @@ pub fn short_month(month: u8, l10n: L10n) -> Cow<'static, str> {
     l10n.t(SHORT_MONTH_KEYS[index])
 }
 
-/// Full month name (`month` is 1..=12).
+/// Full month name on its own, as in a heading (`month` is 1..=12).
 pub fn long_month(month: u8, l10n: L10n) -> Cow<'static, str> {
     let index = usize::from(month.clamp(1, 12) - 1);
     l10n.t(LONG_MONTH_KEYS[index])
+}
+
+/// Full month name after the day in a date: Russian puts it in the
+/// genitive («5 мая»).
+pub fn date_month(month: u8, l10n: L10n) -> Cow<'static, str> {
+    let index = usize::from(month.clamp(1, 12) - 1);
+    l10n.t(GENITIVE_MONTH_KEYS[index])
 }
 
 /// First uppercase character of the month's short name (UTF-8 safe).

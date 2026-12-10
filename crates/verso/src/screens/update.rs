@@ -40,7 +40,7 @@ pub fn release_date(date: &str, l10n: L10n) -> String {
     let mut parts = date.splitn(3, '-').map(|p| p.parse::<i32>().ok());
     match (parts.next().flatten(), parts.next().flatten(), parts.next().flatten()) {
         (Some(year), Some(month @ 1..=12), Some(day @ 1..=31)) => {
-            let m = format::long_month(month as u8, l10n);
+            let m = format::date_month(month as u8, l10n);
             l10n.fmt("date-release", &[("day", day.into()), ("month", (&*m).into()), ("year", year.into())])
         }
         _ => date.to_owned(),
@@ -830,6 +830,7 @@ mod tests {
         let l10n = L10n::default();
         assert_eq!(release_date("2026-12-01", l10n), "1 December 2026");
         assert_eq!(release_date("2027-01-31", l10n), "31 January 2027");
+        assert_eq!(release_date("2026-05-05", crate::i18n::locale("ru")), "5 мая 2026");
         assert_eq!(release_date("soon", l10n), "soon");
         assert_eq!(release_date("2026-13-01", l10n), "2026-13-01");
     }
