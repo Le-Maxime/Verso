@@ -903,6 +903,7 @@ settings-what-page-refresh = обновление экрана
 settings-what-progress-bars = шкалы прогресса
 settings-what-progress-sync = синхронизация прогресса
 settings-what-provider = сервис перевода
+settings-what-reading-mark = метка чтения
 settings-what-rtl-turns = инверсия листания RTL
 settings-what-series-numbers = номера серий
 settings-what-settings = настройки
@@ -1170,10 +1171,12 @@ zones-swipe-tail = Свайп влево/вправо тоже листает. �
 zones-rtl-off = RTL выкл
 zones-label = Зоны нажатия
 zones-corner = Закладка по нажатию в правый верхний угол
+zones-reading-mark = Метка строки долгим нажатием на поле
 zones-rtl = Инверсия листания для RTL-книг
 zones-rtl-note = В книгах справа налево (арабский, иврит и др.) нажатия, свайпы, анимация, шкала прогресса и ползунок работают справа налево.
 zones-kw-label = зоны, касания
 zones-kw-corner = закладка
+zones-kw-reading-mark = метка чтения, точка, где я остановился
 zones-kw-rtl = справа налево, rtl
 tap-zone-back = Назад
 tap-zone-next = Вперёд
@@ -1935,6 +1938,7 @@ web-books-search-empty = Нет книг по запросу «{ $query }».
 web-cancel = Отмена
 web-choose-dest-first = Сначала выберите папку назначения.
 web-choose-files = Выбрать файлы
+web-close = Закрыть
 web-confirm-delete-all-title = Удалить «{ $name }» полностью?
 web-confirm-delete-book = Файл книги и ваш прогресс чтения будут удалены с { $device }.
 web-confirm-delete-dict = Словарь и его индексный кэш будут удалены из папки Verso.
@@ -2033,6 +2037,17 @@ web-hl-books-count =
         [few] { $count } книги с выделениями
        *[many] { $count } книг с выделениями
     }
+web-hl-bookmarks-count =
+    { $count ->
+        [one] { $count } закладка
+        [few] { $count } закладки
+       *[many] { $count } закладок
+    }
+web-hl-color-blue = Синий
+web-hl-color-green = Зелёный
+web-hl-color-orange = Оранжевый
+web-hl-color-pink = Розовый
+web-hl-color-yellow = Жёлтый
 web-hl-count =
     { $count ->
         [one] { $count } выделение
@@ -2042,7 +2057,24 @@ web-hl-count =
 web-hl-download-label = Скачать выделения для { $name }
 web-hl-download-title = Скачать выделения в Markdown
 web-hl-empty = Выделений пока нет.
+web-hl-notes-count =
+    { $count ->
+        [one] { $count } заметка
+        [few] { $count } заметки
+       *[many] { $count } заметок
+    }
+web-hl-preview-bookmark = Закладка
+web-hl-preview-error = Не удалось загрузить выделения этой книги.
+web-hl-preview-label = Просмотр выделений: { $name }
+web-hl-preview-loading = Загрузка выделений…
+web-hl-preview-note = Заметка
+web-hl-preview-title = Просмотр выделений
+web-hl-preview-untitled = Без названия
+web-hl-preview-untitled-chapter = Глава без названия
 web-hl-search-empty = Нет книг с выделениями по запросу «{ $query }».
+web-hl-style-highlight = Выделение
+web-hl-style-strikethrough = Зачёркивание
+web-hl-style-underline = Подчёркивание
 web-kept-existing = Сохранён существующий файл: { $name }.
 web-login-busy = Подождите немного и попробуйте снова.
 web-login-new-code = Слишком много попыток. На { $device } показан новый код.

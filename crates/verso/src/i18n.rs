@@ -380,8 +380,9 @@ mod tests {
         }
     }
 
-    /// The translations' missing messages, to hand to translators. Never
-    /// fails: `cargo test -p verso missing_translations -- --ignored --nocapture`.
+    /// The translations' missing messages, and the variables a translation
+    /// leaves out (sometimes on purpose, often a slip), to hand to translators.
+    /// Never fails: `cargo test -p verso missing_translations -- --ignored --nocapture`.
     #[test]
     #[ignore = "a report, not a check"]
     fn missing_translations() {
@@ -393,6 +394,18 @@ mod tests {
             println!("{code}.ftl: {} of {} messages missing", missing.len(), en.len());
             for key in missing {
                 println!("  {key}");
+            }
+            let mut dropped: Vec<_> = msgs
+                .iter()
+                .filter_map(|(key, vars)| {
+                    let left_out: Vec<_> = en.get(key)?.difference(vars).cloned().collect();
+                    (!left_out.is_empty()).then(|| (key.clone(), left_out))
+                })
+                .collect();
+            dropped.sort();
+            println!("{code}.ftl: {} messages leave out variables English passes", dropped.len());
+            for (key, vars) in dropped {
+                println!("  {key}: {vars:?}");
             }
         }
     }

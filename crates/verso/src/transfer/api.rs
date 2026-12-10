@@ -360,15 +360,17 @@ mod tests {
     }
 
     /// `tr` shows a missing key as itself, so every key the page asks for
-    /// must be a web message in en.ftl.
+    /// must be a web message in en.ftl. Any quoted `"web-…"` counts: the page
+    /// also names keys in attributes and lookup tables, not only in `tr(`.
     #[test]
     fn every_key_the_page_asks_for_is_in_english() {
         let english = include_str!("../../locales/en.ftl");
         let mut keys = Vec::new();
-        for opener in ["tr(\"", "trCount(\"", "data-i18n=\"", "data-i18n-placeholder=\"", "data-i18n-aria=\""] {
-            for (at, _) in PAGE_SOURCE.match_indices(opener) {
-                let rest = &PAGE_SOURCE[at + opener.len()..];
-                keys.push(&rest[..rest.find('"').unwrap()]);
+        for (at, _) in PAGE_SOURCE.match_indices("\"web-") {
+            let rest = &PAGE_SOURCE[at + 1..];
+            let key = &rest[..rest.find(|c: char| !(c.is_ascii_alphanumeric() || c == '-')).unwrap()];
+            if rest[key.len()..].starts_with('"') {
+                keys.push(key);
             }
         }
         assert!(keys.len() > 100, "found {} keys", keys.len());
