@@ -68,6 +68,12 @@ kindle = ["dep:fbink-sys", "fbink-sys/kindle"]
 # Kobo backend (in progress): FBInk built for Kobo.
 kobo = ["dep:fbink-sys", "fbink-sys/kobo"]
 
+[build-dependencies]
+# build.rs checks every locales/*.ftl, so a broken translation fails the build
+# instead of panicking at startup.
+fluent-syntax = "0.12.0"
+unic-langid = "0.9.6"
+
 [dev-dependencies]
 tempfile = { workspace = true }
 # Tests write small word-form packs with the builder.
