@@ -380,6 +380,24 @@ mod tests {
         }
     }
 
+    /// The page picks a plural form with `Intl.PluralRules`, which gives
+    /// `other` for fractions in every language, so each plural message must
+    /// have one even where the default variant is another (Russian's `many`).
+    #[test]
+    fn web_plurals_always_have_other() {
+        for &l10n in locales() {
+            let json: serde_json::Value = serde_json::from_str(&l10n.web_json("Kindle")).unwrap();
+            let plurals: Vec<_> =
+                json.as_object().unwrap().iter().filter_map(|(k, v)| Some((k, v.as_object()?))).collect();
+            assert!(!plurals.is_empty());
+            for (key, forms) in plurals {
+                assert!(forms.contains_key("other"), "{} {key} has no other: {forms:?}", l10n.code());
+            }
+        }
+        let ru: serde_json::Value = serde_json::from_str(&locale("ru").web_json("Kindle")).unwrap();
+        assert_eq!(ru["web-hl-count"]["other"], ru["web-hl-count"]["many"]);
+    }
+
     /// The translations' missing messages, and the variables a translation
     /// leaves out (sometimes on purpose, often a slip), to hand to translators.
     /// Never fails: `cargo test -p verso missing_translations -- --ignored --nocapture`.
