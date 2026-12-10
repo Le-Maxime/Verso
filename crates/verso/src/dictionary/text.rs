@@ -1,5 +1,5 @@
 //! StarDict field framing. Markup never loads resources or executes scripts.
-use super::{Block, BlockKind, markup};
+use super::{Block, BlockKind, Notice, markup};
 use anyhow::{Context, Result, ensure};
 use std::borrow::Cow;
 
@@ -56,7 +56,7 @@ pub fn definition(mut data: &[u8], sequence: &str) -> Result<Vec<Block>> {
     }
     ensure!(data.is_empty(), "Trailing definition data");
     if output.is_empty() {
-        return Ok(vec![Block::plain("This entry has no supported text definition.")]);
+        return Ok(vec![Block::notice(Notice::NoText)]);
     }
     markup::normalize(&mut output);
     Ok(output)
@@ -107,8 +107,8 @@ mod tests {
         assert_eq!(plain(b"mmeaning\0h<p>other</p>\0W\0\0\0\x02ab", "")?, "meaning\n\nother");
         assert_eq!(plain(b"phonetic\0meaning", "tm")?, "phonetic\n\nmeaning");
         assert_eq!(plain(b"\0\0\0\x02abword", "Wm")?, "word");
-        assert_eq!(plain(b"W\0\0\0\x02ab", "")?, "This entry has no supported text definition.");
-        assert_eq!(plain(b"ab", "W")?, "This entry has no supported text definition.");
+        assert_eq!(definition(b"W\0\0\0\x02ab", "")?, [Block::notice(Notice::NoText)]);
+        assert_eq!(definition(b"ab", "W")?, [Block::notice(Notice::NoText)]);
         for (data, sequence) in [
             (b"hnot terminated".as_slice(), ""),
             (b"W\xff\xff\xff\xffbad", ""),

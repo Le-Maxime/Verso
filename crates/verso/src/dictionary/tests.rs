@@ -909,21 +909,21 @@ fn combined_output_is_capped_on_utf8_boundaries_with_an_omission_notice() -> Res
     let entries = f.backend()?.lookup("word")?;
     assert_eq!(entries.len(), 6);
     let blocks: Vec<_> = entries.iter().flat_map(|e| &e.blocks).collect();
-    assert!(blocks.iter().map(|b| b.text.len()).sum::<usize>() <= 1024 * 1024);
-    assert_eq!(blocks.last().unwrap().text, "[Further entries omitted]");
+    assert!(blocks.iter().map(|b| b.text.len()).sum::<usize>() <= 1024 * 1024 - 64, "room for the notice");
+    assert_eq!(**blocks.last().unwrap(), Block::notice(Notice::Omitted));
     // When a multibyte character cannot fit, later ASCII blocks must not
     // sneak into the retained prefix.
     let f = Fixture::new();
-    let prefix = "x".repeat(1024 * 1024 - "[Further entries omitted]".len() - 1);
+    let prefix = "x".repeat(1024 * 1024 - 64 - 1);
     f.install_words(false, false, &[("word", &prefix), ("word", "<p>Ж</p><p>tail</p>")])?;
     let clipped = f.backend()?.lookup("word")?;
-    assert_eq!(clipped[1].blocks, vec![Block::plain("[Further entries omitted]")]);
+    assert_eq!(clipped[1].blocks, vec![Block::notice(Notice::Omitted)]);
     // No gap is left between the retained text and the notice.
     let f = Fixture::new();
     f.install_words(false, false, &[("word", &prefix[1..]), ("word", "<p>a</p><p></p><p>Ж</p>")])?;
     let clipped = f.backend()?.lookup("word")?;
     let texts: Vec<_> = clipped[1].blocks.iter().map(|b| (b.kind, b.text.as_str())).collect();
-    assert_eq!(texts, [(BlockKind::Text, "a"), (BlockKind::Text, "[Further entries omitted]")]);
+    assert_eq!(texts, [(BlockKind::Text, "a"), (BlockKind::Notice(Notice::Omitted), "")]);
     // Many tiny blocks hit the block cap long before the text cap.
     let f = Fixture::new();
     let tiny = "<p>a</p>".repeat(super::text::MAX_BLOCKS);
@@ -931,7 +931,7 @@ fn combined_output_is_capped_on_utf8_boundaries_with_an_omission_notice() -> Res
     let capped = f.backend()?.lookup("word")?;
     let count: usize = capped.iter().map(|e| e.blocks.len()).sum();
     assert!(count <= super::text::MAX_BLOCKS + 1, "{count} blocks");
-    assert_eq!(capped.last().unwrap().blocks.last().unwrap().text, "[Further entries omitted]");
+    assert_eq!(capped.last().unwrap().blocks.last(), Some(&Block::notice(Notice::Omitted)));
     for b in blocks {
         for s in &b.spans {
             assert!(s.start < s.end && s.end as usize <= b.text.len());

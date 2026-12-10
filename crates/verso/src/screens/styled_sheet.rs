@@ -1,6 +1,7 @@
 //! A sheet of styled text (bold, italic, paragraphs) with pages, laid out
 //! with the dictionary's renderer: a book's footnotes and synopses. A text that
 //! fits on one page gets a bottom sheet just its height.
+use crate::i18n::L10n;
 use crate::{
     geom::Rect,
     gfx::{StyledBlock, TextRenderer},
@@ -31,10 +32,10 @@ pub struct StyledSheet {
 impl StyledSheet {
     /// `sheet` is the largest the sheet may be. An empty text shows `empty`
     /// instead; `what` names the text in a layout error, e.g. "note".
-    pub fn new(sheet: Sheet, screen: Rect, html: &str, empty: &str, what: &'static str, t: &Theme) -> Self {
-        let mut blocks: Vec<_> = styled_blocks(&crate::dictionary::html_blocks(html), t).collect();
+    pub fn new(sheet: Sheet, screen: Rect, html: &str, empty: &str, what: &'static str, t: &Theme, l10n: L10n) -> Self {
+        let mut blocks: Vec<_> = styled_blocks(&crate::dictionary::html_blocks(html), t, l10n).collect();
         if blocks.iter().all(|b| !matches!(b, StyledBlock::Paragraph(p) if !p.text.trim().is_empty())) {
-            blocks = styled_blocks(&[crate::dictionary::Block::plain(empty)], t).collect();
+            blocks = styled_blocks(&[crate::dictionary::Block::plain(empty)], t, l10n).collect();
         }
         let mut result = Self { sheet, screen, side: false, text: PagedText::new(blocks, what), button: None };
         result.place(t, None);

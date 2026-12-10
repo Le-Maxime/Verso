@@ -17,6 +17,16 @@ pub enum BlockKind {
     Heading,
     Gap,
     Rule,
+    /// A line Verso adds, worded where the interface language is known.
+    /// Its `text` is empty.
+    Notice(Notice),
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Notice {
+    /// The entry has no field Verso can show as text.
+    NoText,
+    /// The lookup's text cap left out the entries after this one.
+    Omitted,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Span {
@@ -45,6 +55,9 @@ impl Style {
 impl Block {
     pub fn plain(text: impl Into<String>) -> Self {
         Self { kind: BlockKind::Text, depth: 0, text: text.into(), spans: Vec::new() }
+    }
+    pub fn notice(notice: Notice) -> Self {
+        Self { kind: BlockKind::Notice(notice), ..Self::plain("") }
     }
     /// Keep a UTF-8 prefix and clip its style ranges with it.
     pub fn truncate(&mut self, limit: usize) {

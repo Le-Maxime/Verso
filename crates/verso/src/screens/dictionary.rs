@@ -29,7 +29,7 @@ pub use tabs::{Languages, Tab, Tabs};
 
 use crate::{
     dictionary::{
-        Block, BlockKind, ContextWindow, Dictionary, Source, Style,
+        Block, BlockKind, ContextWindow, Dictionary, Notice, Source, Style,
         languages::{Script, word_script},
         sets::Set,
         worker::{Match, State, Worker},

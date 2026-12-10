@@ -120,6 +120,7 @@ impl Books {
                     &cx.l10n.t("library-synopsis-empty-sheet"),
                     "synopsis",
                     cx.theme,
+                    cx.l10n,
                 )));
                 log::debug!("synopsis read in {:?}", started.elapsed());
             }

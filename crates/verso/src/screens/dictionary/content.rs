@@ -62,13 +62,26 @@ fn styled(block: &Block, t: &Theme) -> StyledBlock {
     })
 }
 
-/// Definition blocks for the text renderer: gaps, rules and styled text.
-pub(crate) fn styled_blocks<'a>(blocks: &'a [Block], t: &'a Theme) -> impl Iterator<Item = StyledBlock> + 'a {
+/// Definition blocks for the text renderer: gaps, rules, styled text and
+/// Verso's notices.
+pub(crate) fn styled_blocks<'a>(
+    blocks: &'a [Block],
+    t: &'a Theme,
+    l10n: L10n,
+) -> impl Iterator<Item = StyledBlock> + 'a {
     let gap = t.dictionary_body.line_height() / 2.0;
     blocks.iter().map(move |block| match block.kind {
         BlockKind::Gap => StyledBlock::Gap(gap),
         BlockKind::Rule => StyledBlock::Rule { space: gap, thickness: t.hairline, gray: LINE },
         BlockKind::Text | BlockKind::Heading => styled(block, t),
+        BlockKind::Notice(notice) => styled(&Block::plain(notice_text(notice, l10n)), t),
+    })
+}
+
+fn notice_text(notice: Notice, l10n: L10n) -> Cow<'static, str> {
+    l10n.t(match notice {
+        Notice::NoText => "lookup-entry-no-text",
+        Notice::Omitted => "lookup-entries-omitted",
     })
 }
 
@@ -107,7 +120,7 @@ pub(super) fn content(
                     blocks.push(rule());
                 }
                 blocks.push(plain(entry.headword.clone(), t.dictionary_headword, false));
-                blocks.extend(styled_blocks(&entry.blocks, t));
+                blocks.extend(styled_blocks(&entry.blocks, t, l10n));
             }
         }
         State::Missing => blocks.push(plain(l10n.t("lookup-msg-missing").into_owned(), t.body, true)),

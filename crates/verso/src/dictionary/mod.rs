@@ -19,7 +19,7 @@ pub use discovery::{Catalog, Source, SourceStatus, discover_catalog, discover_wi
 pub use forms::{WordFormsSource, WordFormsStatus};
 #[cfg(test)]
 pub(crate) use forms::{install_hunspell_fixture, write_hunspell, write_pack};
-pub use model::{Block, BlockKind, Entry, Span, Style};
+pub use model::{Block, BlockKind, Entry, Notice, Span, Style};
 use verso_dict::Index;
 pub(crate) use verso_dict::{Info, basename, companion, is_gzip, remove_cache, sibling};
 
@@ -282,7 +282,8 @@ impl Probe {
     /// Reads and formats `entries` from this dictionary's `definitions`.
     fn render(&self, definitions: &mut Definitions, entries: Vec<(String, u64, u32)>) -> Result<Vec<Entry>> {
         const LIMIT: usize = 1024 * 1024;
-        const NOTICE: &str = "[Further entries omitted]";
+        /// Room kept for the omission notice, worded later in any language.
+        const NOTICE: usize = 64;
         let mut output = Vec::new();
         let mut bytes = 0;
         let mut shown = 0;
@@ -300,7 +301,7 @@ impl Probe {
                     break;
                 }
                 shown += 1;
-                let available = (LIMIT - NOTICE.len()).saturating_sub(bytes);
+                let available = (LIMIT - NOTICE).saturating_sub(bytes);
                 if block.text.len() > available {
                     block.truncate(available);
                     omitted = true;
@@ -322,7 +323,7 @@ impl Probe {
             }
         }
         if omitted {
-            output.last_mut().unwrap().blocks.push(Block::plain(NOTICE));
+            output.last_mut().unwrap().blocks.push(Block::notice(Notice::Omitted));
         }
         Ok(output)
     }

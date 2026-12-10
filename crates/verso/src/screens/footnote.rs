@@ -49,7 +49,7 @@ impl Footnote {
         };
         let go = Button::new(l10n.t("footnote-go-to"), ButtonKind::Secondary);
         let mut view =
-            StyledSheet::new(sheet, screen, &note.html, &l10n.t("footnote-empty"), "note", t).with_button(go, t);
+            StyledSheet::new(sheet, screen, &note.html, &l10n.t("footnote-empty"), "note", t, l10n).with_button(go, t);
         if side {
             view = view.at_side();
         }

@@ -159,7 +159,12 @@ mod tests {
         let t = Theme::for_dpi(300);
         let mut renderer = TextRenderer::new();
         let text = |words: usize| {
-            let blocks = styled_blocks(&crate::dictionary::html_blocks(&"word ".repeat(words)), &t).collect();
+            let blocks = styled_blocks(
+                &crate::dictionary::html_blocks(&"word ".repeat(words)),
+                &t,
+                crate::i18n::L10n::english(),
+            )
+            .collect();
             PagedText::new(blocks, "note")
         };
         let area = Rect::new(0, 0, 900, 1200);
