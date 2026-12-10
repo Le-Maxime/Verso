@@ -69,8 +69,9 @@ asleep.
 - **First launch:** a short setup walks you through Welcome, Library folders,
   tap zones, page layout, KOReader import (when KOReader is installed) and
   gestures. The language button at the top of Welcome changes the interface
-  language (see [Settings](#11-settings-sleep-screen-and-problem-reports)). Folders that hold books are found and ticked for you. Every choice
-  is saved right away, and you can skip any step. To go through setup again,
+  language (see [Settings](#11-settings-sleep-screen-and-problem-reports)).
+  Folders that hold books are found and ticked for you. Every choice is saved
+  right away, and you can skip any step. To go through setup again,
   use **Settings → Help → Run setup again**.
 - **Uninstall:** if you want to keep your progress, highlights, notes and
   exports, first copy `verso/data/` (`/mnt/us/verso/data/`) somewhere safe.
@@ -1055,8 +1056,9 @@ tap Back to return to the results.
 Two pages are worth a note:
 
 - **Display** has orientation, full page refresh, [Sleep screen](#sleep-screen)
-  and **Interface**. Interface has the interface font, **Language**, **Dark
-  mode**, the [Top Drawer](#top-drawer) tiles and the keyboard layouts. Text sheets never
+  and **Interface**. Interface has the interface font, **Dark mode**, the
+  [Top Drawer](#top-drawer) tiles, the keyboard layouts and, below them,
+  **Language**. Text sheets never
   flash in dark mode, which has its own page, with an on/off switch and these settings:
   - **Preset:** *Fewer flashes*, *Balanced* (default) or *Less ghosting*. *Less
     ghosting* gives cleaner page updates, with more flicker, on screens that
